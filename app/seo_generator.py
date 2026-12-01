@@ -805,7 +805,7 @@ def _meta_description_for(title, products):
     stats = build_product_stats(products)
     if stats['min_price'] is not None:
         return f"{title}: výběr podle ceny, velikosti a použití. Doporučené modely od {_format_price(stats['min_price'])}, praktické tipy a produkty skladem."
-    return f"{title}: praktický výběr bot podle ceny, velikosti, použití a aktuální nabídky BotyZaHubicku.cz."
+    return f"{title}: praktický výběr bot podle ceny, velikosti, použití a aktuální nabídky BotyZaHubičku."
 
 
 def _already_done_category(slug):

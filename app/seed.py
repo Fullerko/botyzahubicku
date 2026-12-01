@@ -110,19 +110,11 @@ def ensure_schema_columns():
 
 
 def _cleanup_product_brands():
-    """Jednorazove i opakovane vycisti spatne znacky v DB.
-
-    Zatim nechceme mazat produkty - znacka je jen text ve sloupci
-    product.brand. Hodnoty 'wc'/'WC' a prazdne znacky tedy prepiseme
-    na bezpecnou vychozi znacku, aby se uz nemohly vracet do filtru.
-    """
+    """Sjednoti vsechny produkty pod jedinou obchodni znacku BotyZaHubičku."""
     changed = False
     for product in Product.query.all():
-        clean = (product.brand or '').strip()
-        if not clean or clean.casefold() == 'wc':
-            clean = 'Fashion'
-        if product.brand != clean:
-            product.brand = clean
+        if product.brand != 'BotyZaHubičku':
+            product.brand = 'BotyZaHubičku'
             changed = True
     if changed:
         db.session.commit()
@@ -134,7 +126,7 @@ def seed_data():
     if not User.query.filter_by(email='admin@eshop2.local').first():
         admin = User(
             email='admin@eshop2.local',
-            full_name='Admin BotyZaHubicku',
+            full_name='Admin BotyZaHubičku',
             password_hash=generate_password_hash('admin1234'),
             is_admin=True,
         )
@@ -153,14 +145,14 @@ def seed_data():
         db.session.flush()
 
         demo_products = [
-            ('Nike City Pulse', 'Nike', 1890, 2390, categories[0].id, PRODUCT_IMAGES[0], True),
-            ('Urban Sprint X', 'Adidas', 2190, 2690, categories[1].id, PRODUCT_IMAGES[1], True),
-            ('Street Flex Mid', 'Puma', 2490, 2990, categories[2].id, PRODUCT_IMAGES[2], True),
-            ('Coast Walk Air', 'BirkenStyle', 1490, 0, categories[3].id, PRODUCT_IMAGES[3], False),
-            ('Glow Step Women', 'Nike', 1990, 2490, categories[4].id, PRODUCT_IMAGES[4], True),
-            ('Core Runner Men', 'New Balance', 2290, 2890, categories[5].id, PRODUCT_IMAGES[5], True),
-            ('Cloud Motion', 'Nike', 2590, 3190, categories[0].id, PRODUCT_IMAGES[6], True),
-            ('Velvet Pace', 'Adidas', 2090, 2590, categories[4].id, PRODUCT_IMAGES[7], False),
+            ('Nike City Pulse', 'BotyZaHubičku', 1890, 2390, categories[0].id, PRODUCT_IMAGES[0], True),
+            ('Urban Sprint X', 'BotyZaHubičku', 2190, 2690, categories[1].id, PRODUCT_IMAGES[1], True),
+            ('Street Flex Mid', 'BotyZaHubičku', 2490, 2990, categories[2].id, PRODUCT_IMAGES[2], True),
+            ('Coast Walk Air', 'BotyZaHubičku', 1490, 0, categories[3].id, PRODUCT_IMAGES[3], False),
+            ('Glow Step Women', 'BotyZaHubičku', 1990, 2490, categories[4].id, PRODUCT_IMAGES[4], True),
+            ('Core Runner Men', 'BotyZaHubičku', 2290, 2890, categories[5].id, PRODUCT_IMAGES[5], True),
+            ('Cloud Motion', 'BotyZaHubičku', 2590, 3190, categories[0].id, PRODUCT_IMAGES[6], True),
+            ('Velvet Pace', 'BotyZaHubičku', 2090, 2590, categories[4].id, PRODUCT_IMAGES[7], False),
         ]
         for idx, (name, brand, price, original, category_id, image, featured) in enumerate(demo_products):
             product = Product(
@@ -249,7 +241,7 @@ def seed_data():
         'supplier_report_minute': '0',
         'supplier_report_timezone': 'Europe/Prague',
         'supplier_report_only_paid': '1',
-        'emailing_sender_name': 'BotyZaHubicku.cz',
+        'emailing_sender_name': 'BotyZaHubičku',
         'emailing_reply_to': '',
         'emailing_batch_size': '50',
         'emailing_delay_seconds': '0',
@@ -276,7 +268,7 @@ def seed_data():
         'hero_stat_1_text': ('při nákupu nad limit', 'u každé objednávky'),
         'hero_feature_1': ('Balíkovna balík do ruky', 'Pečlivý výběr modelů'),
         'delivery_text': ('Doručení 8–12 dní. Balíkovna balík do ruky za 99 Kč, od 1199 Kč zdarma.', 'Doprava zdarma ke každé objednávce bez minimální hodnoty nákupu. Doručení 8–12 dní.'),
-        'meta_description': ('BotyZaHubicku.cz – stylový e-shop s botami, dopravou zdarma a přehledným adminem.', 'BotyZaHubičku – česká značka a e-shop s dostupnou obuví. Doprava zdarma ke každé objednávce.'),
+        'meta_description': ('BotyZaHubičku – stylový e-shop s botami, dopravou zdarma a přehledným adminem.', 'BotyZaHubičku – česká značka a e-shop s dostupnou obuví. Doprava zdarma ke každé objednávce.'),
     }
     for key, (old_value, new_value) in shipping_setting_updates.items():
         row = SiteSetting.query.filter_by(key=key).first()

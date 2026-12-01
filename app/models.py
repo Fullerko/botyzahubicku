@@ -44,7 +44,7 @@ class Category(db.Model):
 class Settings(db.Model):
     id = db.Column(db.Integer, primary_key=True)
 
-    site_name = db.Column(db.String(120), default="BotyZaHubicku.cz")
+    site_name = db.Column(db.String(120), default="BotyZaHubičku")
     hero_title = db.Column(db.String(200), default="Běžecké, sportovní i elegantní boty")
     hero_subtitle = db.Column(db.String(300), default="Lehké, stylové a pohodlné boty pro každý den")
 
@@ -303,7 +303,7 @@ class StoreStockItem(db.Model):
 
     @property
     def display_brand(self):
-        return self.brand or (self.product.brand if self.product else '')
+        return 'BotyZaHubičku'
 
     @property
     def display_price(self):
@@ -356,7 +356,7 @@ class PublicProductListing(db.Model):
 
     @property
     def display_brand(self):
-        return self.brand or 'BotyZaHubicku.cz'
+        return 'BotyZaHubičku'
 
     @property
     def display_price(self):

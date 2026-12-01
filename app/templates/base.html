@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  {% set site_name = settings.get('site_name', 'BotyZaHubicku.cz') %}
+  {% set site_name = settings.get('site_name', 'BotyZaHubičku') %}
   {% set default_description = settings.get('meta_description', 'BotyZaHubičku – česká značka a e-shop s dostupnou obuví. Doprava zdarma ke každé objednávce.') %}
   {% set logo_value = settings.get('logo_url', 'logo-bzh.svg') %}
   {% set seo_image = image_url(logo_value) %}
@@ -103,7 +103,7 @@
 <nav class="navbar navbar-expand-xl bg-white border-bottom sticky-top shadow-sm">
   <div class="container d-flex align-items-center justify-content-between">
     <a class="d-flex align-items-center" href="{{ url_for('shop.index') }}">
-      <img src="{{ image_url(logo_value) }}" alt="{{ settings.get('site_name', 'BotyZaHubicku.cz') }}" style="height:60px;">
+      <img src="{{ image_url(logo_value) }}" alt="{{ settings.get('site_name', 'BotyZaHubičku') }}" style="height:60px;">
     </a>
 
     <div class="d-none d-xl-flex align-items-center gap-4 mx-4">

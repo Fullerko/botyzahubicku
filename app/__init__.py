@@ -140,7 +140,7 @@ Sitemap: {sitemap}
         import re
         from .models import Product
 
-        STORE_NAME = 'BotyZaHubicku.cz'
+        STORE_NAME = 'BotyZaHubičku'
         CURRENCY = 'CZK'
         GOOGLE_PRODUCT_CATEGORY = 'Apparel & Accessories > Shoes'
 

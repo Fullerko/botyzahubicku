@@ -857,7 +857,7 @@ def public_reserve(listing_type, item_type, item_id):
             _send_public_reservation_email(
                 listing_type='stock',
                 product_name=item.display_name,
-                brand=item.display_brand or 'BotyZaHubicku.cz',
+                brand=item.display_brand or 'BotyZaHubičku',
                 size=item.size,
                 color=color,
                 email=email,
@@ -876,7 +876,7 @@ def public_reserve(listing_type, item_type, item_id):
         product_query = product_query.filter(Product.show_stock.is_(True) if listing_type == 'stock' else Product.show_ordered.is_(True))
         product = product_query.first_or_404()
         product_name = product.name
-        brand = product.brand or 'BotyZaHubicku.cz'
+        brand = product.brand or 'BotyZaHubičku'
     elif item_type == 'manual':
         item = PublicProductListing.query.filter_by(id=item_id, active=True, listing_type=listing_type).first_or_404()
         product_name = item.display_name
@@ -1013,7 +1013,7 @@ def create_qr_for_order(order):
     account = setting('bank_account', '2301234567/2010')
     payload = (
         f'SPD*1.0*ACC:{account}*AM:{order.total_price:.2f}*CC:CZK*X-VS:{order.order_number[-8:]}*'
-        f'MSG:Objednavka {order.order_number}*RN:{setting("site_name", "BotyZaHubicku")}'
+        f'MSG:Objednavka {order.order_number}*RN:{setting("site_name", "BotyZaHubičku")}'
     )
     qr = qrcode.QRCode(box_size=10, border=2)
     qr.add_data(payload)
