@@ -75,7 +75,15 @@
       <div class="text-secondary mb-2">{{ product.brand }} • {{ product.category.name }}</div>
       <h1 class="display-6 fw-bold">{{ product.name }}</h1>
       <p class="lead text-secondary">{{ product.short_description }}</p>
-      <div class="price-line mb-4"><strong class="display-6">{{ '{:,.0f}'.format(product.price).replace(',', ' ') }} Kč</strong>{% if product.original_price %}<span class="old-price ms-3">{{ '{:,.0f}'.format(product.original_price).replace(',', ' ') }} Kč</span>{% endif %}</div>
+      <div class="price-line mb-4 d-flex align-items-center flex-wrap gap-2">
+        <strong class="display-6">{{ '{:,.0f}'.format(product.price).replace(',', ' ') }} Kč</strong>
+        {% if product.original_price and product.original_price > product.price %}
+          <span class="old-price ms-1">{{ '{:,.0f}'.format(product.original_price).replace(',', ' ') }} Kč</span>
+          <span class="badge rounded-pill" style="background:#ffdf72;color:#4b3500;padding:9px 12px;font-size:.8rem;font-weight:800;">
+            <i class="bi bi-tag-fill me-1"></i>SLEVA {{ '{:,.0f}'.format(product.original_price - product.price).replace(',', ' ') }} Kč
+          </span>
+        {% endif %}
+      </div>
       <div class="info-pills mb-4">
         <span><i class="bi bi-truck"></i> Doprava zdarma ke každé objednávce</span>
         <span><i class="bi bi-house-door"></i> Balíkovna balík do ruky</span>

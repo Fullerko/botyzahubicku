@@ -4,6 +4,7 @@ import os
 import random
 import string
 import uuid
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from flask import Blueprint, current_app, flash, redirect, render_template, request, send_file, url_for
 from . import db
@@ -514,6 +515,98 @@ def products():
         search_query=search_query,
         format_product_sizes=format_product_sizes,
     )
+
+
+@admin_bp.route('/products/bulk-price', methods=['POST'])
+@admin_required
+def products_bulk_price():
+    """Hromadná úprava cen všech aktivních produktů e-shopu."""
+    direction = (request.form.get('direction') or '').strip()
+    adjustment_type = (request.form.get('adjustment_type') or '').strip()
+    raw_amount = (request.form.get('amount') or '').strip().replace(',', '.')
+
+    if direction not in {'increase', 'decrease'}:
+        flash('Vyber, zda chceš ceny zvýšit nebo snížit.', 'warning')
+        return redirect(url_for('admin.products'))
+    if adjustment_type not in {'fixed', 'percent'}:
+        flash('Vyber platný typ úpravy ceny.', 'warning')
+        return redirect(url_for('admin.products'))
+
+    try:
+        amount = Decimal(raw_amount)
+    except (InvalidOperation, ValueError):
+        amount = Decimal('0')
+
+    if not amount.is_finite() or amount <= 0 or amount > Decimal('10000'):
+        flash('Zadej platnou kladnou hodnotu (maximálně 10 000).', 'warning')
+        return redirect(url_for('admin.products'))
+    if adjustment_type == 'percent' and direction == 'decrease' and amount >= 100:
+        flash('Sleva v procentech musí být menší než 100 %.', 'warning')
+        return redirect(url_for('admin.products'))
+
+    products = Product.query.filter_by(active=True).all()
+    if not products:
+        flash('Nenašel jsem žádné aktivní produkty k úpravě.', 'info')
+        return redirect(url_for('admin.products'))
+
+    def money(value):
+        return value.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
+    # Nejprve vše spočítáme a ověříme. Pokud by jediný produkt vyšel zdarma
+    # nebo do záporné ceny, neprovedeme žádnou změnu.
+    updates = []
+    for product in products:
+        old_price = Decimal(str(product.price or 0))
+        old_original = Decimal(str(product.original_price or 0))
+        if old_price <= 0:
+            continue
+
+        delta = (old_price * amount / Decimal('100')) if adjustment_type == 'percent' else amount
+
+        if direction == 'decrease':
+            new_price = money(old_price - delta)
+            if new_price < 1:
+                flash(
+                    f'Hromadná sleva nebyla provedena: produkt „{product.name}“ by měl cenu nižší než 1 Kč. '
+                    'Zvol menší slevu.',
+                    'danger'
+                )
+                return redirect(url_for('admin.products'))
+
+            # Při nové slevě nastavíme původní cenu na cenu před akcí.
+            # Pokud už produkt slevu má, ponecháme původní referenční cenu,
+            # aby se skutečná celková úspora neztratila.
+            new_original = old_original if old_original > old_price else old_price
+        else:
+            new_price = money(old_price + delta)
+            # Při zdražení zachováme existující slevu i její výši.
+            new_original = money(old_original + delta) if old_original > old_price else old_original
+
+        updates.append((product, new_price, new_original))
+
+    if not updates:
+        flash('Nebyly nalezeny produkty s platnou cenou.', 'warning')
+        return redirect(url_for('admin.products'))
+
+    try:
+        for product, new_price, new_original in updates:
+            product.price = float(new_price)
+            product.original_price = float(new_original)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Hromadná úprava cen produktů selhala.')
+        flash('Ceny se nepodařilo uložit. Nebyla provedena žádná změna.', 'danger')
+        return redirect(url_for('admin.products'))
+
+    operation = 'zvýšeny' if direction == 'increase' else 'sníženy'
+    unit = '%' if adjustment_type == 'percent' else ' Kč'
+    flash(
+        f'Ceny byly úspěšně {operation} u {len(updates)} aktivních produktů o '
+        f'{amount.normalize()}{unit}.',
+        'success'
+    )
+    return redirect(url_for('admin.products'))
 
 
 @admin_bp.route('/products/new', methods=['GET', 'POST'])

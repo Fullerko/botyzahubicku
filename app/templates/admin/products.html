@@ -35,6 +35,55 @@
     </div>
   </form>
 
+  <div class="card border-0 shadow-sm rounded-4 mb-4" style="background:linear-gradient(135deg,#fff8df 0%,#ffffff 70%);">
+    <div class="card-body p-4">
+      <div class="d-flex align-items-start gap-3 mb-3">
+        <div class="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
+             style="width:46px;height:46px;background:#ffe08a;color:#684900;">
+          <i class="bi bi-tags-fill fs-4"></i>
+        </div>
+        <div>
+          <h2 class="h5 mb-1">Hromadná úprava cen</h2>
+          <p class="text-secondary mb-0">Změna se provede u všech aktivních produktů e-shopu, nejen u právě vyfiltrovaných.</p>
+        </div>
+      </div>
+
+      <form method="POST" action="{{ url_for('admin.products_bulk_price') }}"
+            onsubmit="return confirm('Opravdu chceš hromadně změnit ceny VŠECH aktivních produktů? Tuto akci nelze automaticky vrátit zpět.');">
+        <div class="row g-3 align-items-end">
+          <div class="col-md-3">
+            <label class="form-label fw-semibold" for="bulk-direction">Co chceš udělat?</label>
+            <select class="form-select" id="bulk-direction" name="direction" required>
+              <option value="decrease">Zlevnit</option>
+              <option value="increase">Zdražit</option>
+            </select>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label fw-semibold" for="bulk-type">Typ změny</label>
+            <select class="form-select" id="bulk-type" name="adjustment_type" required>
+              <option value="fixed">O pevnou částku (Kč)</option>
+              <option value="percent">O procenta (%)</option>
+            </select>
+          </div>
+          <div class="col-md-2">
+            <label class="form-label fw-semibold" for="bulk-amount">Hodnota</label>
+            <input class="form-control" id="bulk-amount" name="amount" type="number"
+                   min="0.01" max="10000" step="0.01" placeholder="např. 100" required>
+          </div>
+          <div class="col-md-4">
+            <button type="submit" class="btn btn-dark rounded-pill w-100">
+              <i class="bi bi-lightning-charge-fill me-1"></i> Použít na všechny produkty
+            </button>
+          </div>
+        </div>
+      </form>
+      <div class="small text-secondary mt-3">
+        Při zlevnění se automaticky zobrazí původní cena a žlutý štítek s výší slevy.
+        Při zdražení se případná již existující sleva zachová. Neaktivních/skrytých produktů se změna netýká.
+      </div>
+    </div>
+  </div>
+
   <div class="section-header mb-3">
     <h2 class="h4 mb-1">Náhled produktů</h2>
     <p class="text-secondary mb-0">Zobrazeno produktů: {{ products|length }}</p>

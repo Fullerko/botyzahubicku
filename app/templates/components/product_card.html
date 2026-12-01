@@ -1,9 +1,14 @@
 <div class="col-md-6 col-xl-3">
   <div class="product-card h-100">
     <a href="{{ url_for('shop.product_detail', slug=product.slug) }}" class="text-decoration-none text-dark">
-      <div class="product-image-wrap">
-        {% if product.discount_percent %}<span class="discount-badge">-{{ product.discount_percent }} %</span>{% endif %}
-        <img loading="lazy" decoding="async" class="product-image" src="{{ image_url(product.image) }}" alt="{{ product.image_alt or product.name }}">
+      <div class="product-image-wrap" style="position:relative;">
+        {% if product.original_price and product.original_price > product.price %}
+        <span class="badge rounded-pill shadow-sm"
+              style="position:absolute;top:12px;left:12px;z-index:2;background:#ffdf72;color:#4b3500;padding:8px 11px;font-size:.76rem;font-weight:800;letter-spacing:.02em;">
+          <i class="bi bi-tag-fill me-1"></i>SLEVA {{ '{:,.0f}'.format(product.original_price - product.price).replace(',', ' ') }} Kč
+        </span>
+        {% endif %}
+        <img class="product-image" src="{{ image_url(product.image) }}" alt="{{ product.image_alt or product.name }}">
       </div>
       <div class="p-3">
         <div class="text-secondary small mb-1">{{ product.brand }}</div>
@@ -12,7 +17,7 @@
         <div class="d-flex align-items-center justify-content-between mt-3">
           <div>
             <strong class="fs-5">{{ '{:,.0f}'.format(product.price).replace(',', ' ') }} Kč</strong>
-            {% if product.original_price %}<div class="old-price">{{ '{:,.0f}'.format(product.original_price).replace(',', ' ') }} Kč</div>{% endif %}
+            {% if product.original_price and product.original_price > product.price %}<div class="old-price">{{ '{:,.0f}'.format(product.original_price).replace(',', ' ') }} Kč</div>{% endif %}
           </div>
           <span class="btn btn-dark rounded-pill">Detail</span>
         </div>
