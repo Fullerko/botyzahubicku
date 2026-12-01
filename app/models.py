@@ -48,10 +48,10 @@ class Settings(db.Model):
     hero_title = db.Column(db.String(200), default="Běžecké, sportovní i elegantní boty")
     hero_subtitle = db.Column(db.String(300), default="Lehké, stylové a pohodlné boty pro každý den")
 
-    promo_bar = db.Column(db.String(200), default="Doprava zdarma od 1199 Kč")
+    promo_bar = db.Column(db.String(200), default="Doprava zdarma ke každé objednávce")
 
     contact_email = db.Column(db.String(120))
-    delivery_text = db.Column(db.String(200), default="Doručení 8–12 dní. Balíkovna balík do ruky za 99 Kč, od 1199 Kč zdarma.")
+    delivery_text = db.Column(db.String(200), default="Doprava zdarma ke každé objednávce. Doručení 8–12 dní.")
     menu_items = db.Column(db.Text, default="Všechny boty,Běžecké boty,Dámské,Kotníkové boty,Pánské,Sandály")
 
 

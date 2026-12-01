@@ -26,16 +26,14 @@ AFF_COOKIE = 'bzh_affiliate_code'
 AFF_COOKIE_MAX_AGE = 60 * 60 * 24 * 90
 
 
-SHIPPING_FREE_THRESHOLD = 1199
-SHIPPING_FLAT_PRICE = 99
+SHIPPING_FREE_THRESHOLD = 0
+SHIPPING_FLAT_PRICE = 0
 SHIPPING_METHOD_LABEL = 'Balíkovna balík do ruky'
 
 
 def shipping_price_for_subtotal(subtotal):
-    subtotal = float(subtotal or 0)
-    if subtotal <= 0 or subtotal >= SHIPPING_FREE_THRESHOLD:
-        return 0
-    return SHIPPING_FLAT_PRICE
+    # Doprava je zdarma bez minimální hodnoty objednávky.
+    return 0
 
 
 def shipping_label(shipping):
@@ -438,9 +436,6 @@ def mark_paid_api():
     if not vs:
         return jsonify({"ok": False, "reason": "missing variableSymbol"}), 400
 
-    # BZH AFFILIATE PAYMENT LOCK
-    from .reward_service import begin_money_write
-    begin_money_write()
     order = (
         Order.query.filter_by(variable_symbol=vs).first()
         or Order.query.filter_by(variable_symbol=f"BZH{vs}").first()
@@ -466,9 +461,10 @@ def mark_paid_api():
     order.status = "Zaplaceno"
     order.paid_at = datetime.now()
 
-    # BZH AFFILIATE SINGLE LEDGER
-    from .reward_affiliate_service import credit_legacy_until_connected
-    credit_legacy_until_connected(order)
+    if order.affiliate_partner_name and order.affiliate_commission_amount:
+        partner = AffiliatePartner.query.filter_by(name=order.affiliate_partner_name).first()
+        if partner:
+            partner.commission_balance = (partner.commission_balance or 0) + (order.affiliate_commission_amount or 0)
 
     db.session.commit()
 
@@ -1110,10 +1106,7 @@ def products():
     else:
         q = q.order_by(Product.created_at.desc())
 
-    # BZH V8 PRODUCT PAGINATION
-    page=max(1,request.args.get('page',1,type=int) or 1)
-    pagination=q.order_by(Product.id.desc()).paginate(page=page,per_page=24,error_out=False)
-    products=pagination.items
+    products = q.all()
     brands = _product_filter_brands()
     sizes = ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47']
     categories = _visible_shop_categories()
@@ -1121,7 +1114,6 @@ def products():
     return render_template(
         'shop/products.html',
         products=products,
-        pagination=pagination,
         brands=brands,
         sizes=sizes,
         categories=categories,
@@ -1326,9 +1318,6 @@ def checkout():
                 coupon.uses_count += 1
         db.session.add(order)
         db.session.flush()
-        # BZH AFFILIATE ORDER ID
-        from .reward_affiliate_service import capture_online_order
-        capture_online_order(order,affiliate_coupon)
         create_qr_for_order(order)
         cart = get_cart()
         for key, item in cart.items():

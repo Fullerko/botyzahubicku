@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+{% block title %}Produkty | {{ settings.get('site_name', 'BotyZaHubicku.cz') }}{% endblock %}
+{% block content %}
+<section class="container py-5">
+  <div class="row g-4">
+    <div class="col-lg-3">
+      <div class="filter-card sticky-filters">
+        <h4>Filtry</h4>
+        <form method="get" class="vstack gap-3 mt-3">
+
+                <input class="form-control" type="text" name="search" placeholder="Hledat" value="{{ request.args.get('search', '') }}">
+
+                <!-- Kategorie -->
+                <select class="form-select" name="category">
+                        <option value="">Všechny kategorie</option>
+                        {% for cat in categories %}
+							{% if cat.slug not in ['panske', 'damske'] %}
+                                <option value="{{ cat.slug }}" {% if request.args.get('category') == cat.slug %}selected{% endif %}>
+                                        {{ cat.name.replace(' boty', '').replace(' Boty', '') }}
+                                </option>
+							{% endif %}
+                        {% endfor %}
+                </select>
+
+                <!-- Pohlaví -->
+                <select class="form-select" name="gender">
+                        <option value="">Pohlaví</option>
+                        <option value="unisex" {% if request.args.get('gender') == 'unisex' %}selected{% endif %}>Unisex</option>
+                        <option value="panske" {% if request.args.get('gender') == 'panske' %}selected{% endif %}>Pánské</option>
+                        <option value="damske" {% if request.args.get('gender') == 'damske' %}selected{% endif %}>Dámské</option>
+                </select>
+
+                <select class="form-select" name="brand">
+                        <option value="">Všechny značky</option>
+                        {% for brand in brands %}
+                                <option value="{{ brand }}" {% if request.args.get('brand')==brand %}selected{% endif %}>
+                                        {{ brand }}
+                                </option>
+                        {% endfor %}
+                </select>
+
+                <select class="form-select" name="size">
+                        <option value="">Všechny velikosti</option>
+                        {% for size in sizes %}
+                                <option value="{{ size }}" {% if request.args.get('size')==size %}selected{% endif %}>
+                                        {{ size }}
+                                </option>
+                        {% endfor %}
+                </select>
+
+                <select class="form-select" name="sort">
+                        <option value="newest">Nejnovější</option>
+                        <option value="price_asc" {% if request.args.get('sort')=='price_asc' %}selected{% endif %}>Cena od nejnižší</option>
+                        <option value="price_desc" {% if request.args.get('sort')=='price_desc' %}selected{% endif %}>Cena od nejvyšší</option>
+                </select>
+
+                <button class="btn btn-dark rounded-pill">Použít filtry</button>
+        </form>
+      </div>
+    </div>
+    <div class="col-lg-9">
+      <div class="section-header mb-3"><div><h1 class="h2 mb-1">{{ page_title.replace(' boty', '').replace(' Boty', '') }}</h1><p class="text-secondary mb-0">Stylová obuv pro každou příležitost a odeslání do 24 hodin.</p></div></div>
+      <div class="row g-4">
+        {% for product in products %}{% include 'components/product_card.html' %}{% else %}<div class="col-12"><div class="info-card">Žádné produkty neodpovídají filtru.</div></div>{% endfor %}
+      </div>
+      <!-- BZH V8 PRODUCT PAGINATION -->
+      {% if pagination.pages > 1 %}<nav class="bzh-pagination" aria-label="Stránky produktů">
+        {% if pagination.has_prev %}<a class="btn btn-outline-dark rounded-pill" href="{{ url_for('shop.products', **dict(request.args, page=pagination.prev_num)) }}">Předchozí</a>{% endif %}
+        <span>{{ pagination.page }} / {{ pagination.pages }}</span>
+        {% if pagination.has_next %}<a class="btn btn-dark rounded-pill" href="{{ url_for('shop.products', **dict(request.args, page=pagination.next_num)) }}">Další produkty</a>{% endif %}
+      </nav>{% endif %}
+
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+
+{% block tracking %}
+{% if meta_search %}
+<script>
+  if (typeof fbq === 'function') {
+    fbq('track', 'Search', {{ meta_search|tojson }});
+  }
+</script>
+{% endif %}
+{% endblock %}

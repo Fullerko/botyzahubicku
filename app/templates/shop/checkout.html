@@ -26,7 +26,7 @@
         <div class="summary-row"><span>Doručení</span><strong>8–12 dní</strong></div>
         <div class="summary-row"><span>Dopravce</span><strong>Balíkovna - na adresu</strong></div>
         <div class="summary-row"><span>Doprava</span><strong>{{ shipping_label }}</strong></div>
-        <div class="small text-secondary mt-2">Jednorázový poplatek za dopravu je 99 Kč. Při nákupu za {{ '{:,.0f}'.format(shipping_threshold).replace(',', ' ') }} Kč a více je doprava zdarma.</div>
+        <div class="small text-secondary mt-2">Doprava je zdarma ke každé objednávce – bez podmínek a bez minimální hodnoty nákupu.</div>
         <div class="summary-row"><span>Platba</span><strong>QR kódem / převodem</strong></div>
         <div class="small text-secondary mt-3">Bankovní účet: {{ bank_account }}<br>IBAN: {{ bank_iban }}</div>
       </div>
@@ -36,7 +36,7 @@
         <hr>
         <div class="summary-row"><span>Mezisoučet</span><strong>{{ '{:,.0f}'.format(subtotal).replace(',', ' ') }} Kč</strong></div>
         <div class="summary-row"><span>Doprava</span><strong>{{ shipping_label }}</strong></div>
-        <div class="small text-secondary mt-2">Jednorázový poplatek za dopravu je 99 Kč. Při nákupu za {{ '{:,.0f}'.format(shipping_threshold).replace(',', ' ') }} Kč a více je doprava zdarma.</div>
+        <div class="small text-secondary mt-2">Doprava je zdarma ke každé objednávce – bez podmínek a bez minimální hodnoty nákupu.</div>
         <div class="summary-row"><span>Sleva</span><strong>-{{ '{:,.0f}'.format(discount_amount).replace(',', ' ') }} Kč</strong></div>
         <div class="summary-row total"><span>Celkem</span><strong>{{ '{:,.0f}'.format(total).replace(',', ' ') }} Kč</strong></div>
       </div>

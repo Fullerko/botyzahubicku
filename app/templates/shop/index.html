@@ -6,9 +6,9 @@
     <div class="hero-shell">
       <div class="row g-4 align-items-center">
         <div class="col-lg-6">
-          <span class="badge rounded-pill text-bg-warning mb-3">{{ settings.get('hero_badge', 'Doprava zdarma od 1199 Kč') }}</span>
-          <h1>{{ settings.get('hero_title', 'Běžecké, sportovní i elegantní boty') }}</h1>
-          <p>{{ settings.get('hero_subtitle', 'Lehké, stylové a pohodlné modely pro každý den. Vyberte si své oblíbené boty ještě dnes.') }}</p>
+          <span class="badge rounded-pill text-bg-warning mb-3">{{ settings.get('hero_badge', 'Česká značka • Doprava zdarma') }}</span>
+          <h1>{{ settings.get('hero_title', 'BotyZaHubičku – česká značka obuvi') }}</h1>
+          <p>{{ settings.get('hero_subtitle', 'Vybíráme obuv pro každodenní pohodlí a styl. Dopravu máte zdarma u každé objednávky.') }}</p>
           <div class="d-flex gap-3 flex-wrap mt-4 justify-content-center justify-content-md-start hero-btn-shift">
             <a class="btn btn-dark btn-lg rounded-pill px-4" href="{{ url_for('shop.products') }}">{{ settings.get('hero_primary_text', 'Nakupovat') }}</a>
             <a class="btn btn-outline-dark btn-lg rounded-pill px-4" href="{{ url_for('shop.products') }}">{{ settings.get('hero_secondary_text', 'Produkty') }}</a>
@@ -18,7 +18,7 @@
           <!-- Hero bublinky -->
           <div class="hero-points mt-4 d-flex gap-3 flex-wrap">
             <div><i class="bi bi-star"></i> Nové kousky</div>
-            <div><i class="bi bi-award"></i> Prémiová kvalita</div>
+            <div><i class="bi bi-award"></i> Pečlivý výběr modelů</div>
             <div><i class="bi bi-shield-lock"></i> Záruka 2 roky</div>
 			  <!-- MOBILE ONLY -->
 			<div class="d-md-none"><i class="bi bi-patch-check"></i> Ověřený eshop</div>
@@ -134,6 +134,44 @@
         <h3>Styl za dobrou cenu</h3>
         <p>Vybíráme modely, které dobře vypadají a zároveň dávají smysl cenou.</p>
       </article>
+    </div>
+  </div>
+</section>
+
+<section class="container py-5" aria-labelledby="bzh-brand-title">
+  <div class="p-4 p-lg-5 rounded-4 border bg-light">
+    <div class="row g-4 align-items-center">
+      <div class="col-lg-5">
+        <span class="text-uppercase small fw-bold text-secondary">Naše značka</span>
+        <h2 id="bzh-brand-title" class="mt-2">BotyZaHubičku. Český výběr obuvi.</h2>
+        <p class="mb-0">BotyZaHubičku je česká značka a e-shop. Zaměřujeme se na dostupnou obuv, kterou vybíráme s důrazem na vzhled, pohodlí a poměr ceny a kvality.</p>
+      </div>
+      <div class="col-lg-7">
+        <div class="row g-3">
+          <div class="col-md-4">
+            <div class="h-100 p-3 rounded-3 bg-white">
+              <i class="bi bi-search fs-3"></i>
+              <h3 class="h6 mt-2">1. Výběr modelů</h3>
+              <p class="small mb-0">Porovnáváme nabídku dodavatelů a vybíráme modely pro každodenní nošení.</p>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="h-100 p-3 rounded-3 bg-white">
+              <i class="bi bi-shield-check fs-3"></i>
+              <h3 class="h6 mt-2">2. Kontrola</h3>
+              <p class="small mb-0">Při příjmu se zaměřujeme na vzhled, zpracování a případné viditelné vady.</p>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="h-100 p-3 rounded-3 bg-white">
+              <i class="bi bi-box-seam fs-3"></i>
+              <h3 class="h6 mt-2">3. Expedice</h3>
+              <p class="small mb-0">Objednávku připravíme a odešleme s dopravou zdarma.</p>
+            </div>
+          </div>
+        </div>
+        <p class="small text-secondary mt-3 mb-0">BotyZaHubičku je česká obchodní značka. Obuv vyrábějí naši dodavatelé; netvrdíme, že provozujeme vlastní továrnu.</p>
+      </div>
     </div>
   </div>
 </section>

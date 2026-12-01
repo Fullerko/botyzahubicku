@@ -1,4 +1,3 @@
-from datetime import timedelta
 import os
 from flask import Flask, url_for, Response
 from flask_login import LoginManager
@@ -40,24 +39,15 @@ def create_app():
                 shutil.copy2(src, dst)
 
     app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'change-this-in-production')
-    # BZH PERSISTENT SESSION CONFIG
-    app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=400)
-    app.config['REMEMBER_COOKIE_DURATION'] = timedelta(days=400)
-    app.config['REMEMBER_COOKIE_REFRESH_EACH_REQUEST'] = True
-    app.config['SESSION_REFRESH_EACH_REQUEST'] = True
-    app.config['SESSION_COOKIE_HTTPONLY'] = True
-    app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-    app.config['REMEMBER_COOKIE_HTTPONLY'] = True
-    app.config['REMEMBER_COOKIE_SAMESITE'] = 'Lax'
     app.config['PAYMENT_SYNC_SECRET'] = os.environ.get('PAYMENT_SYNC_SECRET') or os.environ.get('SYNC_SECRET', '')
     app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:////data/eshop.db'
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
     app.config['UPLOAD_FOLDER'] = upload_folder
     app.config['QR_FOLDER'] = qr_folder
     app.config['EMAIL_ATTACHMENT_FOLDER'] = email_attachment_folder
-    app.config['FREE_SHIPPING_THRESHOLD'] = 1199
-    app.config['SHIPPING_PRICE'] = 99
-    app.config['DELIVERY_TEXT'] = 'Doručení 8–12 dní. Balíkovna balík do ruky za 99 Kč, od 1199 Kč zdarma.'
+    app.config['FREE_SHIPPING_THRESHOLD'] = 0
+    app.config['SHIPPING_PRICE'] = 0
+    app.config['DELIVERY_TEXT'] = 'Doprava zdarma ke každé objednávce bez minimální hodnoty nákupu. Doručení 8–12 dní.'
 
     @app.route('/uploads/<path:filename>')
     def uploaded_file(filename):
@@ -329,7 +319,7 @@ Sitemap: {sitemap}
                 '      <g:shipping>',
                 '        <g:country>CZ</g:country>',
                 '        <g:service>Balíkovna balík do ruky</g:service>',
-                f'        <g:price>99.00 {CURRENCY}</g:price>',
+                f'        <g:price>0.00 {CURRENCY}</g:price>',
                 '      </g:shipping>',
                 '    </item>',
             ])
@@ -578,15 +568,5 @@ Sitemap: {sitemap}
 
         if changed:
             db.session.commit()
-
-    # BZH MOBILE PWA
-    from .mobile import init_mobile
-    init_mobile(app)
-
-    # BZH PERSISTENT SESSION HOOK
-    @app.before_request
-    def _bzh_keep_session():
-        from flask import session
-        session.permanent = True
 
     return app

@@ -224,7 +224,7 @@ def _should_track():
     path = request.path or ''
     if path.startswith(('/static/', '/uploads/', '/favicon', '/robots.txt', '/sitemap.xml')):
         return False
-    if path.startswith(('/admin', '/api/', '/odmeny', '/muj-ucet', '/app.webmanifest', '/service-worker.js', '/aplikace/offline', '/pozvat')):
+    if path.startswith(('/admin', '/api/')):
         return False
     return True
 
@@ -705,7 +705,7 @@ def _recommendations(start):
         recs.append({
             'level': 'warning',
             'title': 'Konverze jde zvednout',
-            'text': 'Konverze je použitelná, ale prostor je hlavně ve zrychlení výběru velikosti, jasnějším benefitu dopravy zdarma od 1199 Kč a lepších doporučených produktech.',
+            'text': 'Konverze je použitelná, ale prostor je hlavně ve zrychlení výběru velikosti, jasnějším benefitu dopravy zdarma u každé objednávky a lepších doporučených produktech.',
         })
     else:
         recs.append({
@@ -838,7 +838,7 @@ def api_track_event():
     if not path:
         path = request.path
 
-    if path.startswith(('/admin','/odmeny','/muj-ucet','/pozvat')):
+    if path.startswith('/admin'):
         return _json_response({'ok': True, 'ignored': 'admin'})
 
     source, medium, campaign, _, _ = _marketing_data()
@@ -883,7 +883,7 @@ def api_track_heatmap():
 
     data = request.get_json(silent=True) or {}
     path = str(data.get('path') or '')[:500]
-    if not path or path.startswith(('/admin','/odmeny','/muj-ucet','/pozvat')):
+    if not path or path.startswith('/admin'):
         return _json_response({'ok': True, 'ignored': 'admin'})
 
     visitor_cookie = request.cookies.get(VISITOR_COOKIE) or uuid4().hex
