@@ -1106,7 +1106,12 @@ def products():
     else:
         q = q.order_by(Product.created_at.desc())
 
-    products = q.all()
+    # Strankovani: sablona shop/products.html pouziva promenou `pagination`.
+    # Omezime pocet nactenych produktu a zaroven predame metadata pro navigaci.
+    page = request.args.get('page', 1, type=int) or 1
+    page = max(page, 1)
+    pagination = q.paginate(page=page, per_page=12, error_out=False)
+    products = pagination.items
     brands = _product_filter_brands()
     sizes = ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47']
     categories = _visible_shop_categories()
@@ -1114,6 +1119,7 @@ def products():
     return render_template(
         'shop/products.html',
         products=products,
+        pagination=pagination,
         brands=brands,
         sizes=sizes,
         categories=categories,
