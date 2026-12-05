@@ -321,11 +321,13 @@ def _sheet_id(service):
 
 def _design_marker_path():
     marker_dir = "/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else current_app.instance_path
-    return os.path.join(marker_dir, ".google_sheets_supplier_design_v1")
+    # v2 forces the new 4x-default row height even if the previous design
+    # marker already exists on Render's persistent disk.
+    return os.path.join(marker_dir, ".google_sheets_supplier_design_v2")
 
 
 def _apply_sheet_design(service):
-    """Apply compact supplier-friendly formatting once, without changing cell data."""
+    """Apply supplier formatting once, including 84 px rows (about 4x the default height)."""
     marker = _design_marker_path()
     if os.path.exists(marker):
         return
@@ -360,7 +362,7 @@ def _apply_sheet_design(service):
         }},
         {"updateDimensionProperties": {
             "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 1, "endIndex": 1000},
-            "properties": {"pixelSize": 88}, "fields": "pixelSize",
+            "properties": {"pixelSize": 84}, "fields": "pixelSize",
         }},
     ]
     widths = {
