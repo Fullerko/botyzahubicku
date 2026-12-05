@@ -114,12 +114,10 @@ def ensure_schema_columns():
 
 
 def _cleanup_product_brands():
-    """Sjednoti vsechny produkty pod jedinou obchodni znacku BotyZaHubičku."""
-    changed = False
-    for product in Product.query.all():
-        if product.brand != 'BotyZaHubičku':
-            product.brand = 'BotyZaHubičku'
-            changed = True
+    """Sjednoti značku hromadným SQL UPDATE bez načítání všech produktů do RAM."""
+    changed = Product.query.filter(Product.brand != 'BotyZaHubičku').update(
+        {Product.brand: 'BotyZaHubičku'}, synchronize_session=False
+    )
     if changed:
         db.session.commit()
 

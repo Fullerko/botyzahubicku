@@ -423,14 +423,18 @@ Sitemap: {sitemap}
         ensure_schema_columns()
         seed_data()
 
-        from .supplier_scheduler import start_supplier_report_scheduler
-        start_supplier_report_scheduler(app)
+        # A scheduler per Gunicorn worker multiplies threads, timers and API jobs.
+        # Keep all periodic background work in one worker only.
+        from .scheduler_leader import acquire_scheduler_leadership
+        if acquire_scheduler_leadership(app):
+            from .supplier_scheduler import start_supplier_report_scheduler
+            start_supplier_report_scheduler(app)
 
-        from .google_sheets_scheduler import start_google_sheets_scheduler
-        start_google_sheets_scheduler(app)
+            from .google_sheets_scheduler import start_google_sheets_scheduler
+            start_google_sheets_scheduler(app)
 
-        from .emailing_scheduler import start_emailing_scheduler
-        start_emailing_scheduler(app)
+            from .emailing_scheduler import start_emailing_scheduler
+            start_emailing_scheduler(app)
 
         # SEO auto generator removed: content is managed manually in /admin/seo.
 
