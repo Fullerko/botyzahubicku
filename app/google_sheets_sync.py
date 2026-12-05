@@ -1,8 +1,8 @@
 """Reliable export of paid BotyZaHubicku orders to the supplier Google Sheet.
 
 The local shop database remains authoritative. The supplier owns only the
-"Order Status" and "Weight (g)" columns in Google Sheets; subsequent exports
-never overwrite those two columns once a row exists.
+"Order Status", "Weight (g)" and "Tracking Number" columns in Google Sheets;
+subsequent exports never overwrite those columns once a row exists.
 """
 
 import json
@@ -49,7 +49,12 @@ HEADERS = [
     "Payment Status",
     "Order Status",
     "Weight (g)",
+    "Tracking Number",
 ]
+
+# Previous layout already in use before Tracking Number was added (A:U).
+PREVIOUS_HEADERS = HEADERS[:-1]
+
 
 # Exact layout previously installed in the sheet. When detected, the first sync
 # migrates existing rows from the database and removes the old Shipping Method
@@ -195,14 +200,18 @@ def _product_urls(order):
 
 
 def _products_formula(order):
-    """Return a clickable HYPERLINK formula for all source URLs in an order."""
+    """Return clickable source links using Czech-locale formula separators.
+
+    Product.source_url is the URL entered in Admin > Products > New > URL.
+    Google Sheets in Czech locale expects semicolons between HYPERLINK args.
+    """
     urls = _product_urls(order)
     if not urls:
         return ""
     formulas = []
     for url in urls:
         escaped = url.replace('"', '""')
-        formulas.append(f'HYPERLINK("{escaped}","{escaped}")')
+        formulas.append(f'HYPERLINK("{escaped}";"{escaped}")')
     return "=" + '&CHAR(10)&'.join(formulas)
 
 
@@ -240,6 +249,7 @@ def _order_values(order):
         _translate_payment_status(order.payment_status),         # S Payment Status
         _translate_order_status(order.status),                   # T Order Status (supplier-owned after creation)
         "",                                                      # U Weight (g), supplier-owned
+        "",                                                      # V Tracking Number, supplier-owned
     ]
 
 
@@ -278,7 +288,7 @@ def _write_order(service, order):
     existing_row = _find_existing_row(service, order.order_number)
 
     if existing_row:
-        # A:S belongs to the shop. T:U belongs to the supplier and is never
+        # A:S belongs to the shop. T:V belongs to the supplier and is never
         # overwritten by normal retries or later shop-side updates.
         service.spreadsheets().values().update(
             spreadsheetId=_spreadsheet_id(),
@@ -288,7 +298,7 @@ def _write_order(service, order):
         ).execute()
         supplier_fields = service.spreadsheets().values().get(
             spreadsheetId=_spreadsheet_id(),
-            range=f"{tab}!T{existing_row}:U{existing_row}",
+            range=f"{tab}!T{existing_row}:V{existing_row}",
         ).execute().get("values", [[]])
         supplier_values = supplier_fields[0] if supplier_fields else []
         # Fill an empty status once, but preserve any value the supplier entered.
@@ -304,7 +314,7 @@ def _write_order(service, order):
 
     result = service.spreadsheets().values().append(
         spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A:U",
+        range=f"{tab}!A:V",
         valueInputOption="RAW",
         insertDataOption="INSERT_ROWS",
         body={"values": [values]},
@@ -326,7 +336,7 @@ def _legacy_row_to_new(row):
     return [
         old[0], old[1], old[2], old[3], old[4], old[5], old[6], old[7], old[8],
         old[10], old[11], "", "", "", old[12], old[13], old[14], old[15],
-        old[16], _translate_order_status(old[17]), "",
+        old[16], _translate_order_status(old[17]), "", "",
     ]
 
 
@@ -341,7 +351,7 @@ def _migrate_legacy_sheet(service):
     if not existing_rows:
         service.spreadsheets().values().update(
             spreadsheetId=_spreadsheet_id(),
-            range=f"{tab}!A1:U1",
+            range=f"{tab}!A1:V1",
             valueInputOption="RAW",
             body={"values": [HEADERS]},
         ).execute()
@@ -394,7 +404,7 @@ def _migrate_legacy_sheet(service):
     # Change the header only after all existing rows have been migrated.
     service.spreadsheets().values().update(
         spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A1:U1",
+        range=f"{tab}!A1:V1",
         valueInputOption="RAW",
         body={"values": [HEADERS]},
     ).execute()
@@ -404,10 +414,70 @@ def _migrate_legacy_sheet(service):
     )
 
 
+def _migrate_previous_sheet(service):
+    """Add Tracking Number and refresh product URLs for the existing A:U layout.
+
+    Rebuilds shop-owned columns from the database where possible, while keeping
+    supplier-entered Order Status and Weight (g). Tracking Number is new and
+    therefore starts empty. Rows without a matching database order are retained.
+    """
+    tab = _quoted_tab()
+    result = service.spreadsheets().values().get(
+        spreadsheetId=_spreadsheet_id(), range=f"{tab}!A2:U"
+    ).execute()
+    old_rows = result.get("values", [])
+    order_numbers = [str(row[0]).strip() for row in old_rows if row and str(row[0]).strip()]
+    orders = (
+        Order.query.filter(Order.order_number.in_(list(dict.fromkeys(order_numbers)))).all()
+        if order_numbers else []
+    )
+    orders_by_number = {str(order.order_number): order for order in orders}
+
+    rebuilt_rows = []
+    formula_updates = []
+    for row_number, old_row in enumerate(old_rows, start=2):
+        padded = list(old_row or []) + [""] * max(0, 21 - len(old_row or []))
+        order_number = str(padded[0] or "").strip()
+        order = orders_by_number.get(order_number)
+        if order:
+            values = _order_values(order)
+            # Keep supplier-owned fields from their existing columns.
+            values[19] = _translate_order_status(padded[19]) if str(padded[19] or "").strip() else _translate_order_status(order.status)
+            values[20] = padded[20]
+            formula = _products_formula(order)
+            if formula:
+                values[10] = ""
+                formula_updates.append({"range": f"{tab}!K{row_number}", "values": [[formula]]})
+        else:
+            # Preserve an unmatched historical row and append the new blank field.
+            values = padded[:21] + [""]
+        rebuilt_rows.append(values)
+
+    if rebuilt_rows:
+        service.spreadsheets().values().update(
+            spreadsheetId=_spreadsheet_id(),
+            range=f"{tab}!A2:V{len(rebuilt_rows) + 1}",
+            valueInputOption="RAW", body={"values": rebuilt_rows},
+        ).execute()
+    if formula_updates:
+        service.spreadsheets().values().batchUpdate(
+            spreadsheetId=_spreadsheet_id(),
+            body={"valueInputOption": "USER_ENTERED", "data": formula_updates},
+        ).execute()
+    service.spreadsheets().values().update(
+        spreadsheetId=_spreadsheet_id(), range=f"{tab}!A1:V1",
+        valueInputOption="RAW", body={"values": [HEADERS]},
+    ).execute()
+    current_app.logger.info(
+        "Google Sheets layout migrated to Tracking Number: %s rows processed.",
+        len(rebuilt_rows),
+    )
+
+
 def _repair_marker_path():
     """Persistent one-time marker for the manual Render layout repair."""
     marker_dir = "/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else current_app.instance_path
-    return os.path.join(marker_dir, ".google_sheets_layout_repaired_v3")
+    return os.path.join(marker_dir, ".google_sheets_layout_repaired_v4")
 
 
 def _repair_requested():
@@ -426,7 +496,7 @@ def _rebuild_existing_sheet_from_database(service):
     tab = _quoted_tab()
     result = service.spreadsheets().values().get(
         spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A2:U",
+        range=f"{tab}!A2:V",
     ).execute()
     old_rows = result.get("values", [])
 
@@ -434,7 +504,7 @@ def _rebuild_existing_sheet_from_database(service):
     order_numbers = []
     for row in old_rows:
         row = list(row or [])
-        row += [""] * max(0, 21 - len(row))
+        row += [""] * max(0, 22 - len(row))
         order_number = str(row[0] or "").strip()
         if not order_number:
             continue
@@ -442,6 +512,7 @@ def _rebuild_existing_sheet_from_database(service):
         supplier_values_by_order[order_number] = {
             "status": str(row[19] or "").strip(),
             "weight": str(row[20] or "").strip(),
+            "tracking": str(row[21] or "").strip(),
         }
 
     unique_order_numbers = list(dict.fromkeys(order_numbers))
@@ -474,6 +545,7 @@ def _rebuild_existing_sheet_from_database(service):
         # translated shop order status as the initial value.
         values[19] = _translate_order_status(supplier_status) if supplier_status else _translate_order_status(order.status)
         values[20] = supplier_weight
+        values[21] = supplier.get("tracking", "")
 
         formula = _products_formula(order)
         if formula:
@@ -487,11 +559,11 @@ def _rebuild_existing_sheet_from_database(service):
     # Clear values only. Cell formatting, widths, filters and frozen rows remain.
     service.spreadsheets().values().clear(
         spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A2:U",
+        range=f"{tab}!A2:V",
     ).execute()
     service.spreadsheets().values().update(
         spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A1:U1",
+        range=f"{tab}!A1:V1",
         valueInputOption="RAW",
         body={"values": [HEADERS]},
     ).execute()
@@ -499,7 +571,7 @@ def _rebuild_existing_sheet_from_database(service):
     if rebuilt_rows:
         service.spreadsheets().values().update(
             spreadsheetId=_spreadsheet_id(),
-            range=f"{tab}!A2:U{len(rebuilt_rows) + 1}",
+            range=f"{tab}!A2:V{len(rebuilt_rows) + 1}",
             valueInputOption="RAW",
             body={"values": rebuilt_rows},
         ).execute()
@@ -524,14 +596,14 @@ def _ensure_headers(service):
     tab = _quoted_tab()
     result = service.spreadsheets().values().get(
         spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A1:U1",
+        range=f"{tab}!A1:V1",
     ).execute()
     existing = result.get("values", [])
 
     if not existing or not any(str(value).strip() for value in existing[0]):
         service.spreadsheets().values().update(
             spreadsheetId=_spreadsheet_id(),
-            range=f"{tab}!A1:U1",
+            range=f"{tab}!A1:V1",
             valueInputOption="RAW",
             body={"values": [HEADERS]},
         ).execute()
@@ -539,6 +611,9 @@ def _ensure_headers(service):
 
     actual = [str(value).strip() for value in existing[0]]
     if actual[:len(HEADERS)] == HEADERS:
+        return
+    if actual[:len(PREVIOUS_HEADERS)] == PREVIOUS_HEADERS:
+        _migrate_previous_sheet(service)
         return
     if actual[:len(LEGACY_HEADERS)] == LEGACY_HEADERS:
         _migrate_legacy_sheet(service)
