@@ -430,7 +430,7 @@ def _sync_paid_order_to_google_sheets_now(order_number):
         from .google_sheets_sync import sync_order_to_google_sheets
         result = sync_order_to_google_sheets(order_number)
         current_app.logger.info(
-            "IMMEDIATE_GOOGLE_SHEETS_SYNC order=%s result=%s",
+            "Immediate Google Sheets sync after payment for %s: %s",
             order_number,
             result,
         )

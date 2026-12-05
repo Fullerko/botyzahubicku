@@ -8,6 +8,7 @@ normal synchronization after the row has been created.
 import json
 import logging
 import os
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote, urlparse
@@ -537,15 +538,28 @@ def _repair_current_sheet_from_database(service):
 
 
 @contextmanager
-def _process_lock():
+def _process_lock(wait_seconds=0):
     lock_path = os.path.join(current_app.instance_path, "google_sheets_sync.lock")
     os.makedirs(os.path.dirname(lock_path), exist_ok=True)
     handle = open(lock_path, "a+")
     try:
         try:
             import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (ImportError, BlockingIOError):
+        except ImportError:
+            yield False
+            return
+        acquired = False
+        deadline = time.monotonic() + max(0, float(wait_seconds))
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.25)
+        if not acquired:
             yield False
             return
         yield True
@@ -597,7 +611,11 @@ def _sort_orders_newest_first(service):
             }]},
         ).execute()
         return
-    raise RuntimeError(f"Google Sheets tab '{_sheet_name()}' was not found while sorting.")
+    current_app.logger.warning(
+        "Google Sheets sort skipped: tab %r was not found in spreadsheet metadata; "
+        "order export will remain successful.", _sheet_name()
+    )
+    return False
 
 def sync_order_to_google_sheets(order_number):
     """Export one exact paid order immediately, without relying on the batch query."""
@@ -608,9 +626,10 @@ def sync_order_to_google_sheets(order_number):
     if _get_setting("GOOGLE_SHEETS_ENABLED", "1").lower() in {"0", "false", "no", "off"}:
         return {"ok": False, "sent": 0, "message": "Google Sheets sync disabled"}
 
-    with _process_lock() as acquired:
+    with _process_lock(wait_seconds=25) as acquired:
         if not acquired:
-            return {"ok": False, "sent": 0, "message": "Another Google Sheets sync is running"}
+            return {"ok": False, "sent": 0, "order": number,
+                    "message": "Google Sheets sync lock remained busy for 25 seconds; retry required"}
 
         try:
             order = Order.query.filter_by(order_number=number).first()
@@ -634,10 +653,17 @@ def sync_order_to_google_sheets(order_number):
             row_number = _write_order(service, order)
             if not row_number:
                 raise RuntimeError("Google Sheets did not return a row number")
-            _sort_orders_newest_first(service)
-            # Sorting changes physical row positions. Resolve the final row so
-            # the database pointer remains accurate.
-            row_number = _find_existing_row(service, number) or row_number
+            try:
+                _sort_orders_newest_first(service)
+                # Sorting changes physical row positions. Resolve the final row so
+                # the database pointer remains accurate.
+                row_number = _find_existing_row(service, number) or row_number
+            except Exception:
+                # Sorting is cosmetic. It must never turn a successful order write
+                # into a failed export or leave the order marked unsynced.
+                current_app.logger.exception(
+                    "Google Sheets order was written but sorting failed; order=%s", number
+                )
 
             order.google_sheets_sync_status = "sent"
             order.google_sheets_synced_at = datetime.utcnow()
