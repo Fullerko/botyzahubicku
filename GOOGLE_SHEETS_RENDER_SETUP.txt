@@ -1,0 +1,41 @@
+BOTYZAHUBICKU - GOOGLE SHEETS SETUP (RENDER)
+
+WHAT THIS PATCH DOES
+- Exports orders to the supplier Google Sheet only after payment is marked as paid.
+- Checks for unsynced paid orders every 2 minutes.
+- Retries failed exports automatically.
+- Uses the order number as a unique key: if the same order is retried after a network interruption, its existing sheet row is updated instead of appending a duplicate.
+- Keeps the shop database as the source of truth. If Google is unavailable, checkout and payment handling continue to use the local database.
+- Preserves the existing PDF supplier report and all storefront templates/styles.
+
+GOOGLE SHEET
+Spreadsheet ID: 1bpd1V39NY0_qN3rq18955iB1QurDEaBdi-L_ddGt3WU
+Tab name: List 1
+
+The integration expects this exact header row in row 1 (A1:R1):
+Order Number | Store | Order Date | Customer Name | Email | Phone | Street | City | Postal Code | Shipping Method | Customer Note | Products | Subtotal (CZK) | Discount (CZK) | Shipping (CZK) | Total (CZK) | Payment Status | Order Status
+
+If row 1 is empty, the app writes these headers automatically. If row 1 already contains different headers, the integration stops and logs an error rather than overwriting the supplier's existing header/data. In that case, change row 1 to the exact header row above.
+
+RENDER ENVIRONMENT VARIABLES
+In Render Dashboard -> your Web Service -> Environment, add:
+
+GOOGLE_SHEETS_ENABLED = 1
+GOOGLE_SHEETS_ID = 1bpd1V39NY0_qN3rq18955iB1QurDEaBdi-L_ddGt3WU
+GOOGLE_SHEETS_TAB = List 1
+GOOGLE_SERVICE_ACCOUNT_JSON = paste the complete JSON key file contents here
+
+For GOOGLE_SERVICE_ACCOUNT_JSON, paste the entire downloaded JSON file contents, including the opening and closing braces. Do not add extra quotes around the JSON. Mark it as a secret if Render offers that option.
+
+The Service Account email must already have Editor access to the Google Sheet.
+
+DEPLOY
+1. Replace/add the files from the patch ZIP in the matching paths in the Git repository.
+2. Commit and push. Render should deploy from Git as it does today.
+3. Check Render logs for "Google Sheets order sync". If configuration is correct, the scheduler starts without an error.
+4. Test with a low-value test order and mark it paid through the normal existing payment/admin flow. The order should appear in the sheet within about 2 minutes.
+
+IMPORTANT
+- This first integration is one-way: paid orders go from the shop to Google Sheets. Supplier edits to status/tracking do not sync back to the shop yet.
+- The current project uses SQLite at /data/eshop.db on the Render persistent disk. This patch adds columns using the project's existing ensure_schema_columns migration mechanism.
+- Do not upload a service-account JSON file, .env, database, .git folder, or virtual environment to Git.

@@ -95,6 +95,10 @@ def ensure_schema_columns():
             'supplier_report_batch_id': "ALTER TABLE 'order' ADD COLUMN supplier_report_batch_id VARCHAR(80) DEFAULT ''",
             'supplier_report_status': "ALTER TABLE 'order' ADD COLUMN supplier_report_status VARCHAR(30) DEFAULT ''",
             'supplier_report_message': "ALTER TABLE 'order' ADD COLUMN supplier_report_message TEXT DEFAULT ''",
+            'google_sheets_sync_status': "ALTER TABLE 'order' ADD COLUMN google_sheets_sync_status VARCHAR(20) DEFAULT 'pending'",
+            'google_sheets_synced_at': "ALTER TABLE 'order' ADD COLUMN google_sheets_synced_at DATETIME",
+            'google_sheets_sync_message': "ALTER TABLE 'order' ADD COLUMN google_sheets_sync_message TEXT DEFAULT ''",
+            'google_sheets_row': "ALTER TABLE 'order' ADD COLUMN google_sheets_row INTEGER",
         },
     }
     with engine.begin() as conn:

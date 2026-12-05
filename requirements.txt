@@ -11,3 +11,5 @@ apscheduler==3.9.1
 setuptools<81
 python-dotenv
 pywebpush==2.3.0
+google-api-python-client>=2.150,<3
+google-auth>=2.35,<3

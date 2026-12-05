@@ -4,4 +4,6 @@ __pycache__/
 *.pyc
 *.db
 instance/
-.env
+.envcredentials/
+*service-account*.json
+service-account*.json

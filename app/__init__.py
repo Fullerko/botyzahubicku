@@ -426,6 +426,9 @@ Sitemap: {sitemap}
         from .supplier_scheduler import start_supplier_report_scheduler
         start_supplier_report_scheduler(app)
 
+        from .google_sheets_scheduler import start_google_sheets_scheduler
+        start_google_sheets_scheduler(app)
+
         from .emailing_scheduler import start_emailing_scheduler
         start_emailing_scheduler(app)
 

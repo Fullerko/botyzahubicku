@@ -240,6 +240,12 @@ class Order(db.Model):
     supplier_report_status = db.Column(db.String(30), default='')
     supplier_report_message = db.Column(db.Text, default='')
 
+    # Google Sheets supplier export state. The local database remains authoritative.
+    google_sheets_sync_status = db.Column(db.String(20), default='pending', index=True)
+    google_sheets_synced_at = db.Column(db.DateTime, nullable=True)
+    google_sheets_sync_message = db.Column(db.Text, default='')
+    google_sheets_row = db.Column(db.Integer, nullable=True)
+
     items = db.relationship('OrderItem', backref='order', lazy=True, cascade='all, delete-orphan')
 
 
