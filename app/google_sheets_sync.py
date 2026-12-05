@@ -285,9 +285,7 @@ def _write_order(service, order):
         ).execute().get("values", [[]])
         supplier_values = supplier[0] if supplier else []
         current_supplier_status = str(supplier_values[0]).strip() if supplier_values else ""
-        # "Paid" was incorrectly copied from the payment/order state in older versions.
-        # Supplier workflow is independent: start at New, then let supplier choose Bought/Shipped.
-        if not current_supplier_status or current_supplier_status.casefold() == "paid":
+        if current_supplier_status not in {"New", "Bought", "Shipped"}:
             service.spreadsheets().values().update(
                 spreadsheetId=_spreadsheet_id(), range=f"{tab}!U{existing_row}",
                 valueInputOption="RAW", body={"values": [["New"]]},
@@ -324,17 +322,31 @@ def _sheet_id(service):
 
 def _design_marker_path():
     marker_dir = "/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else current_app.instance_path
-    # v2 forces the new 4x-default row height even if the previous design
-    # marker already exists on Render's persistent disk.
     return os.path.join(marker_dir, ".google_sheets_supplier_design_v3")
 
 
 def _apply_sheet_design(service):
-    """Apply supplier formatting once, including 84 px rows (about 4x the default height)."""
+    """Apply supplier dropdowns, row colors and sheet formatting once per design version."""
     marker = _design_marker_path()
     if os.path.exists(marker):
         return
     sid = _sheet_id(service)
+    tab = _quoted_tab()
+
+    # Convert legacy values such as Paid/blank to New, while preserving valid supplier choices.
+    existing = service.spreadsheets().values().get(
+        spreadsheetId=_spreadsheet_id(), range=f"{tab}!U2:U10000"
+    ).execute().get("values", [])
+    if existing:
+        normalized = []
+        for row in existing:
+            value = str(row[0]).strip() if row else ""
+            normalized.append([value if value in {"New", "Bought", "Shipped"} else "New"])
+        service.spreadsheets().values().update(
+            spreadsheetId=_spreadsheet_id(), range=f"{tab}!U2:U{len(normalized)+1}",
+            valueInputOption="RAW", body={"values": normalized},
+        ).execute()
+
     requests = [
         {"updateSheetProperties": {
             "properties": {"sheetId": sid, "gridProperties": {"frozenRowCount": 1}},
@@ -354,11 +366,27 @@ def _apply_sheet_design(service):
             "cell": {"userEnteredFormat": {"verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP", "textFormat": {"fontSize": 10}}},
             "fields": "userEnteredFormat(verticalAlignment,wrapStrategy,textFormat.fontSize)",
         }},
-        {"repeatCell": {
-            "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000, "startColumnIndex": 5, "endColumnIndex": 6},
-            "cell": {"userEnteredFormat": {"numberFormat": {"type": "TEXT"}}},
-            "fields": "userEnteredFormat.numberFormat",
+        {"setDataValidation": {
+            "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000, "startColumnIndex": 20, "endColumnIndex": 21},
+            "rule": {"condition": {"type": "ONE_OF_LIST", "values": [
+                {"userEnteredValue": "New"}, {"userEnteredValue": "Bought"}, {"userEnteredValue": "Shipped"}
+            ]}, "strict": True, "showCustomUi": True},
         }},
+        {"addConditionalFormatRule": {"index": 0, "rule": {
+            "ranges": [{"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000, "startColumnIndex": 0, "endColumnIndex": 23}],
+            "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": '=$U2="New"'}]},
+                "format": {"backgroundColor": {"red": 0.96, "green": 0.78, "blue": 0.78}}},
+        }}},
+        {"addConditionalFormatRule": {"index": 0, "rule": {
+            "ranges": [{"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000, "startColumnIndex": 0, "endColumnIndex": 23}],
+            "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": '=$U2="Bought"'}]},
+                "format": {"backgroundColor": {"red": 1.0, "green": 0.86, "blue": 0.67}}},
+        }}},
+        {"addConditionalFormatRule": {"index": 0, "rule": {
+            "ranges": [{"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000, "startColumnIndex": 0, "endColumnIndex": 23}],
+            "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": '=$U2="Shipped"'}]},
+                "format": {"backgroundColor": {"red": 0.76, "green": 0.90, "blue": 0.80}}},
+        }}},
         {"updateDimensionProperties": {
             "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 0, "endIndex": 1},
             "properties": {"pixelSize": 42}, "fields": "pixelSize",
@@ -368,30 +396,6 @@ def _apply_sheet_design(service):
             "properties": {"pixelSize": 84}, "fields": "pixelSize",
         }},
     ]
-    # Supplier workflow dropdown in U and full-row status colors A:W.
-    requests.append({"setDataValidation": {
-        "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000,
-                  "startColumnIndex": 20, "endColumnIndex": 21},
-        "rule": {"condition": {"type": "ONE_OF_LIST", "values": [
-            {"userEnteredValue": "New"},
-            {"userEnteredValue": "Bought"},
-            {"userEnteredValue": "Shipped"},
-        ]}, "strict": True, "showCustomUi": True},
-    }})
-    status_colors = [
-        ("New", {"red": 0.98, "green": 0.82, "blue": 0.82}),
-        ("Bought", {"red": 1.0, "green": 0.90, "blue": 0.70}),
-        ("Shipped", {"red": 0.80, "green": 0.92, "blue": 0.82}),
-    ]
-    for status_name, color in status_colors:
-        requests.append({"addConditionalFormatRule": {
-            "rule": {"ranges": [{"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000,
-                                  "startColumnIndex": 0, "endColumnIndex": 23}],
-                     "booleanRule": {"condition": {"type": "CUSTOM_FORMULA",
-                                                       "values": [{"userEnteredValue": f'=$U2="{status_name}"'}]},
-                                     "format": {"backgroundColor": color}}},
-            "index": 0,
-        }})
     widths = {
         0: 125, 1: 145, 2: 145, 3: 170, 4: 210, 5: 135, 6: 175, 7: 145,
         8: 105, 9: 220, 10: 155, 11: 90, 12: 90, 13: 110, 14: 110,
@@ -405,23 +409,7 @@ def _apply_sheet_design(service):
     service.spreadsheets().batchUpdate(
         spreadsheetId=_spreadsheet_id(), body={"requests": requests}
     ).execute()
-
-    # One-time cleanup of already-exported rows: legacy "Paid" belonged to
-    # payment state, not the supplier workflow. Preserve Bought/Shipped.
-    status_rows = service.spreadsheets().values().get(
-        spreadsheetId=_spreadsheet_id(), range=f"{_quoted_tab()}!U2:U"
-    ).execute().get("values", [])
-    status_updates = []
-    for row_number, row in enumerate(status_rows, start=2):
-        value = str(row[0]).strip() if row else ""
-        if not value or value.casefold() == "paid":
-            status_updates.append({"range": f"{_quoted_tab()}!U{row_number}", "values": [["New"]]})
-    if status_updates:
-        service.spreadsheets().values().batchUpdate(
-            spreadsheetId=_spreadsheet_id(),
-            body={"valueInputOption": "RAW", "data": status_updates},
-        ).execute()
-
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
     with open(marker, "w", encoding="utf-8") as marker_file:
         marker_file.write(datetime.utcnow().isoformat() + "Z")
 
@@ -464,8 +452,7 @@ def _rebuild_rows_for_new_layout(service, old_rows, old_layout):
         order = orders_by_number[number]
         status, weight, tracking = _supplier_fields_from_old_row(row, old_layout)
         values = _order_values(order)
-        normalized_supplier_status = str(status or "").strip()
-        values[20] = normalized_supplier_status if normalized_supplier_status in {"New", "Bought", "Shipped"} else "New"
+        values[20] = _translate_order_status(status) if str(status or "").strip() else _translate_order_status(order.status)
         values[21] = weight
         values[22] = tracking
         rows.append((order, values))
@@ -553,8 +540,7 @@ def _repair_current_sheet_from_database(service):
         order = by_number[number]
         values = _order_values(order)
         status, weight, tracking = supplier_by_number[number]
-        normalized_supplier_status = str(status or "").strip()
-        values[20] = normalized_supplier_status if normalized_supplier_status in {"New", "Bought", "Shipped"} else "New"
+        values[20] = _translate_order_status(status) if str(status or "").strip() else _translate_order_status(order.status)
         values[21], values[22] = weight, tracking
         rows.append((order, values))
     tab = _quoted_tab()
