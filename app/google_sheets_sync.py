@@ -229,7 +229,7 @@ def _order_values(order):
 
 def _find_existing_row(service, order_number):
     result = service.spreadsheets().values().get(
-        spreadsheetId=_spreadsheet_id(), range=f"{_quoted_tab()}!A2:A"
+        spreadsheetId=_spreadsheet_id(), range=f"{_quoted_tab()}!A2:A10000"
     ).execute()
     for row_number, values in enumerate(result.get("values", []), start=2):
         if values and str(values[0]).strip() == str(order_number):
@@ -688,7 +688,7 @@ def sync_order_to_google_sheets(order_number):
                 db.session.rollback()
             return {"ok": False, "sent": 0, "order": number, "message": str(exc)}
 
-def sync_paid_orders_to_google_sheets(limit=50):
+def sync_paid_orders_to_google_sheets(limit=1):
     if _get_setting("GOOGLE_SHEETS_ENABLED", "1").lower() in {"0", "false", "no", "off"}:
         return {"ok": True, "sent": 0, "message": "Google Sheets sync disabled"}
     with _process_lock() as acquired:
@@ -712,13 +712,20 @@ def sync_paid_orders_to_google_sheets(limit=50):
             func.lower(func.trim(Order.status)).in_(("paid", "zaplaceno")),
             Order.paid_at.isnot(None),
         )
-        orders = Order.query.filter(paid_filter).order_by(Order.created_at.desc()).limit(limit).all()
-        # Read the sheet's order numbers once. This also repairs orders that an
-        # older buggy version marked as sent although no row was actually added.
-        sheet_values = service.spreadsheets().values().get(
-            spreadsheetId=_spreadsheet_id(), range=f"{_quoted_tab()}!A2:A"
-        ).execute().get("values", [])
-        sheet_order_numbers = {str(row[0]).strip() for row in sheet_values if row and str(row[0]).strip()}
+        # Process only one paid order that is not yet marked as exported.
+        # This avoids repeatedly loading the newest already-exported orders and
+        # keeps each scheduled run deliberately small.
+        pending_sync = or_(
+            Order.google_sheets_sync_status.is_(None),
+            func.lower(func.trim(Order.google_sheets_sync_status)).notin_(("sent", "synced")),
+        )
+        orders = (
+            Order.query.filter(paid_filter, pending_sync)
+            .order_by(Order.created_at.asc())
+            .limit(max(1, min(int(limit or 1), 1)))
+            .all()
+        )
+        sheet_order_numbers = set()
         sent, skipped, errors = 0, 0, []
         for order in orders:
             try:

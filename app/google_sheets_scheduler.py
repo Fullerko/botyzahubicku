@@ -1,8 +1,5 @@
-"""Throttled Google Sheets retry worker.
+"""Low-frequency retry worker for paid-order Google Sheets export."""
 
-The immediate paid-order export remains unchanged. This scheduler only catches
-missed/failed paid orders in small batches, spread across the hour.
-"""
 import atexit
 import os
 from datetime import datetime, timedelta
@@ -37,34 +34,26 @@ def start_google_sheets_scheduler(app):
     def job():
         with app.app_context():
             try:
-                # Small catch-up batch prevents a large burst of database and
-                # Sheets API work. Paid orders are also exported immediately
-                # by the payment endpoint, so this is only a safety net.
-                result = sync_paid_orders_to_google_sheets(limit=5)
-                app.logger.info("Google Sheets staggered retry result: %s", result)
+                result = sync_paid_orders_to_google_sheets(limit=1)
+                app.logger.info("Google Sheets sync result: %s", result)
                 if not result.get("ok"):
-                    app.logger.error("Google Sheets staggered retry reported errors: %s", result)
+                    app.logger.error("Google Sheets sync reported errors: %s", result)
             except Exception:
-                app.logger.exception("Google Sheets staggered retry crashed")
+                app.logger.exception("Google Sheets scheduled sync crashed")
 
     scheduler = BackgroundScheduler(timezone="Europe/Prague")
     scheduler.add_job(
         job,
         trigger="interval",
         minutes=10,
-        jitter=120,
-        id="google_sheets_paid_order_sync_staggered",
+        id="google_sheets_paid_order_sync",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
-        misfire_grace_time=900,
-        next_run_time=datetime.now() + timedelta(minutes=3),
+        next_run_time=datetime.now() + timedelta(minutes=10),
     )
     scheduler.start()
     _scheduler = scheduler
     atexit.register(lambda: scheduler.shutdown(wait=False) if scheduler.running else None)
-    app.logger.info(
-        "Google Sheets retry scheduler started: first run in 3 minutes, "
-        "then every 10 minutes with up to 2 minutes jitter; maximum 5 orders per run."
-    )
+    app.logger.info("Google Sheets sync scheduler started: first run in 10 minutes, then every 10 minutes; max 1 order per run.")
     return scheduler

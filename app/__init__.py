@@ -427,8 +427,8 @@ Sitemap: {sitemap}
         # Keep all periodic background work in one worker only.
         from .scheduler_leader import acquire_scheduler_leadership
         if acquire_scheduler_leadership(app):
-            from .supplier_scheduler import start_supplier_report_scheduler
-            start_supplier_report_scheduler(app)
+            # Supplier PDF email scheduler intentionally disabled to reduce
+            # background load. Manual report generation in admin is unchanged.
 
             from .google_sheets_scheduler import start_google_sheets_scheduler
             start_google_sheets_scheduler(app)
