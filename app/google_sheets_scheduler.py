@@ -44,7 +44,7 @@ def start_google_sheets_scheduler(app):
     scheduler.add_job(
         job,
         trigger="interval",
-        minutes=2,
+        minutes=60,
         id="google_sheets_paid_order_sync",
         replace_existing=True,
         max_instances=1,
