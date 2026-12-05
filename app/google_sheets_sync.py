@@ -560,6 +560,45 @@ def _process_lock():
 
 
 
+
+def _sort_orders_newest_first(service):
+    """Sort complete order rows by Order Date (column C), newest first.
+
+    Header row 1 is excluded. Sorting the full A:W row keeps supplier-entered
+    status, weight and tracking number attached to the correct order.
+    """
+    metadata = service.spreadsheets().get(
+        spreadsheetId=_spreadsheet_id(),
+        fields="sheets.properties(sheetId,gridProperties.rowCount)",
+    ).execute()
+    for sheet in metadata.get("sheets", []):
+        properties = sheet.get("properties", {})
+        if properties.get("title") != _sheet_name():
+            continue
+        row_count = int(properties.get("gridProperties", {}).get("rowCount", 1000))
+        if row_count <= 2:
+            return
+        service.spreadsheets().batchUpdate(
+            spreadsheetId=_spreadsheet_id(),
+            body={"requests": [{
+                "sortRange": {
+                    "range": {
+                        "sheetId": properties["sheetId"],
+                        "startRowIndex": 1,
+                        "endRowIndex": row_count,
+                        "startColumnIndex": 0,
+                        "endColumnIndex": 23,
+                    },
+                    "sortSpecs": [{
+                        "dimensionIndex": 2,
+                        "sortOrder": "DESCENDING",
+                    }],
+                }
+            }]},
+        ).execute()
+        return
+    raise RuntimeError(f"Google Sheets tab '{_sheet_name()}' was not found while sorting.")
+
 def sync_order_to_google_sheets(order_number):
     """Export one exact paid order immediately, without relying on the batch query."""
     number = str(order_number or "").strip()
@@ -595,6 +634,10 @@ def sync_order_to_google_sheets(order_number):
             row_number = _write_order(service, order)
             if not row_number:
                 raise RuntimeError("Google Sheets did not return a row number")
+            _sort_orders_newest_first(service)
+            # Sorting changes physical row positions. Resolve the final row so
+            # the database pointer remains accurate.
+            row_number = _find_existing_row(service, number) or row_number
 
             order.google_sheets_sync_status = "sent"
             order.google_sheets_synced_at = datetime.utcnow()
@@ -686,4 +729,16 @@ def sync_paid_orders_to_google_sheets(limit=50):
                     db.session.commit()
                 current_app.logger.exception("Google Sheets export failed for order %s", order.order_number)
                 errors.append({"order": order.order_number, "error": str(exc)})
+        if sent:
+            try:
+                _sort_orders_newest_first(service)
+                # Refresh stored row numbers after the sort.
+                for order in orders:
+                    if str(order.order_number or "").strip() in sheet_order_numbers:
+                        row_number = _find_existing_row(service, order.order_number)
+                        if row_number and order.google_sheets_row != row_number:
+                            order.google_sheets_row = row_number
+                db.session.commit()
+            except Exception:
+                current_app.logger.exception("Google Sheets rows were exported but sorting failed")
         return {"ok": not errors, "sent": sent, "skipped": skipped, "checked": len(orders), "errors": errors}
