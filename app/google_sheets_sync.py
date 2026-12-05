@@ -404,6 +404,122 @@ def _migrate_legacy_sheet(service):
     )
 
 
+def _repair_marker_path():
+    """Persistent one-time marker for the manual Render layout repair."""
+    marker_dir = "/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else current_app.instance_path
+    return os.path.join(marker_dir, ".google_sheets_layout_repaired_v3")
+
+
+def _repair_requested():
+    enabled = _get_setting("GOOGLE_SHEETS_REPAIR_LAYOUT", "0").lower() in {"1", "true", "yes", "on"}
+    return enabled and not os.path.exists(_repair_marker_path())
+
+
+def _rebuild_existing_sheet_from_database(service):
+    """Rebuild the current sheet rows from authoritative local order records.
+
+    This is intentionally explicit and one-shot. It fixes the case where a user
+    manually changed the header row but the old row values stayed in their old
+    columns. Supplier-owned Order Status and Weight values are preserved by
+    order number before the sheet is rewritten.
+    """
+    tab = _quoted_tab()
+    result = service.spreadsheets().values().get(
+        spreadsheetId=_spreadsheet_id(),
+        range=f"{tab}!A2:U",
+    ).execute()
+    old_rows = result.get("values", [])
+
+    supplier_values_by_order = {}
+    order_numbers = []
+    for row in old_rows:
+        row = list(row or [])
+        row += [""] * max(0, 21 - len(row))
+        order_number = str(row[0] or "").strip()
+        if not order_number:
+            continue
+        order_numbers.append(order_number)
+        supplier_values_by_order[order_number] = {
+            "status": str(row[19] or "").strip(),
+            "weight": str(row[20] or "").strip(),
+        }
+
+    unique_order_numbers = list(dict.fromkeys(order_numbers))
+    orders = (
+        Order.query.filter(Order.order_number.in_(unique_order_numbers))
+        .order_by(Order.created_at.asc())
+        .all()
+        if unique_order_numbers else []
+    )
+    orders_by_number = {str(order.order_number): order for order in orders}
+
+    missing = [number for number in unique_order_numbers if number not in orders_by_number]
+    if missing:
+        # Do not clear the sheet if even one existing order cannot be recovered.
+        raise RuntimeError(
+            "Google Sheets repair stopped safely. These order numbers were not "
+            "found in the shop database: " + ", ".join(missing[:20])
+        )
+
+    rebuilt_rows = []
+    formula_updates = []
+    for row_number, order_number in enumerate(unique_order_numbers, start=2):
+        order = orders_by_number[order_number]
+        values = _order_values(order)
+        supplier = supplier_values_by_order.get(order_number, {})
+        supplier_status = supplier.get("status", "")
+        supplier_weight = supplier.get("weight", "")
+
+        # Preserve any value already entered by the supplier. If empty, use the
+        # translated shop order status as the initial value.
+        values[19] = _translate_order_status(supplier_status) if supplier_status else _translate_order_status(order.status)
+        values[20] = supplier_weight
+
+        formula = _products_formula(order)
+        if formula:
+            values[10] = ""
+            formula_updates.append({
+                "range": f"{tab}!K{row_number}",
+                "values": [[formula]],
+            })
+        rebuilt_rows.append(values)
+
+    # Clear values only. Cell formatting, widths, filters and frozen rows remain.
+    service.spreadsheets().values().clear(
+        spreadsheetId=_spreadsheet_id(),
+        range=f"{tab}!A2:U",
+    ).execute()
+    service.spreadsheets().values().update(
+        spreadsheetId=_spreadsheet_id(),
+        range=f"{tab}!A1:U1",
+        valueInputOption="RAW",
+        body={"values": [HEADERS]},
+    ).execute()
+
+    if rebuilt_rows:
+        service.spreadsheets().values().update(
+            spreadsheetId=_spreadsheet_id(),
+            range=f"{tab}!A2:U{len(rebuilt_rows) + 1}",
+            valueInputOption="RAW",
+            body={"values": rebuilt_rows},
+        ).execute()
+    if formula_updates:
+        service.spreadsheets().values().batchUpdate(
+            spreadsheetId=_spreadsheet_id(),
+            body={"valueInputOption": "USER_ENTERED", "data": formula_updates},
+        ).execute()
+
+    marker = _repair_marker_path()
+    with open(marker, "w", encoding="utf-8") as marker_file:
+        marker_file.write(datetime.utcnow().isoformat() + "Z")
+
+    current_app.logger.warning(
+        "Google Sheets layout repair completed. Rebuilt %s rows from the shop database.",
+        len(rebuilt_rows),
+    )
+    return len(rebuilt_rows)
+
+
 def _ensure_headers(service):
     tab = _quoted_tab()
     result = service.spreadsheets().values().get(
@@ -468,6 +584,14 @@ def sync_paid_orders_to_google_sheets(limit=50):
 
         try:
             service = _build_service()
+            if _repair_requested():
+                rebuilt_count = _rebuild_existing_sheet_from_database(service)
+                return {
+                    "ok": True,
+                    "sent": rebuilt_count,
+                    "checked": rebuilt_count,
+                    "message": f"Google Sheets layout repaired from database: {rebuilt_count} rows",
+                }
             _ensure_headers(service)
         except Exception as exc:
             current_app.logger.exception("Google Sheets connection/header check failed")
