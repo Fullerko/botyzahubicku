@@ -2,6 +2,7 @@
 
 import atexit
 import os
+from datetime import datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -45,6 +46,7 @@ def start_google_sheets_scheduler(app):
         job,
         trigger="interval",
         minutes=60,
+        next_run_time=datetime.now().astimezone() + timedelta(seconds=30),
         id="google_sheets_paid_order_sync",
         replace_existing=True,
         max_instances=1,

@@ -156,13 +156,17 @@ def _product_urls(order):
 
 
 def _product_link_text_and_runs(order):
-    """Create one separately clickable rich-text link per ordered product."""
-    labels = []
+    """Write only clickable 1688 labels; never expose product names in Products."""
+    urls = _product_urls(order)
+    if not urls:
+        return "", []
+
+    label = "1688"
+    lines = []
     runs = []
     offset = 0
-    for index, url in enumerate(_product_urls(order), start=1):
-        label = f"1688 Product {index}"
-        labels.append(label)
+    for url in urls:
+        lines.append(label)
         runs.append({
             "startIndex": offset,
             "format": {
@@ -172,7 +176,7 @@ def _product_link_text_and_runs(order):
             },
         })
         offset += len(label) + 1
-    return "\n".join(labels), runs
+    return "\n".join(lines), runs
 
 
 def _public_product_image_url(order):
@@ -222,7 +226,7 @@ def _order_values(order):
         round(float(order.shipping_price or 0), 2),
         round(float(order.total_price or 0), 2),
         _translate_payment_status(order.payment_status),
-        "New", "", "",
+        _translate_order_status(order.status), "", "",
     ]
 
 
@@ -238,7 +242,7 @@ def _find_existing_row(service, order_number):
 
 def _write_rich_product_links(service, row_number, order):
     text, runs = _product_link_text_and_runs(order)
-    cell = {"userEnteredValue": {"stringValue": text}}
+    cell = {"userEnteredValue": {"stringValue": text or "Product details unavailable"}}
     if runs:
         cell["textFormatRuns"] = runs
     service.spreadsheets().batchUpdate(
@@ -284,11 +288,10 @@ def _write_order(service, order):
             spreadsheetId=_spreadsheet_id(), range=f"{tab}!U{existing_row}:W{existing_row}"
         ).execute().get("values", [[]])
         supplier_values = supplier[0] if supplier else []
-        current_supplier_status = str(supplier_values[0]).strip() if supplier_values else ""
-        if current_supplier_status not in {"New", "Bought", "Shipped"}:
+        if not (len(supplier_values) > 0 and str(supplier_values[0]).strip()):
             service.spreadsheets().values().update(
                 spreadsheetId=_spreadsheet_id(), range=f"{tab}!U{existing_row}",
-                valueInputOption="RAW", body={"values": [["New"]]},
+                valueInputOption="RAW", body={"values": [[values[20]]]},
             ).execute()
         _write_rich_product_links(service, existing_row, order)
         _write_product_picture(service, existing_row, order)
@@ -322,49 +325,18 @@ def _sheet_id(service):
 
 def _design_marker_path():
     marker_dir = "/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else current_app.instance_path
-    return os.path.join(marker_dir, ".google_sheets_supplier_design_v4")
+    # v2 forces the new 4x-default row height even if the previous design
+    # marker already exists on Render's persistent disk.
+    return os.path.join(marker_dir, ".google_sheets_supplier_design_v2")
 
 
 def _apply_sheet_design(service):
-    """Apply supplier dropdowns and row colors; v4 forcibly refreshes old rules."""
+    """Apply supplier formatting once, including 84 px rows (about 4x the default height)."""
     marker = _design_marker_path()
     if os.path.exists(marker):
         return
     sid = _sheet_id(service)
-    tab = _quoted_tab()
-
-    # Remove existing conditional-format rules first. This makes the update
-    # deterministic and prevents stale/duplicated rules from older versions.
-    metadata = service.spreadsheets().get(
-        spreadsheetId=_spreadsheet_id(),
-        fields="sheets(properties(sheetId,title),conditionalFormats)",
-    ).execute()
-    sheet_meta = next(
-        (item for item in metadata.get("sheets", [])
-         if item.get("properties", {}).get("sheetId") == sid),
-        {},
-    )
-    old_rules = sheet_meta.get("conditionalFormats", [])
     requests = [
-        {"deleteConditionalFormatRule": {"sheetId": sid, "index": index}}
-        for index in reversed(range(len(old_rules)))
-    ]
-
-    # Convert legacy values such as Paid/blank to New, while preserving valid supplier choices.
-    existing = service.spreadsheets().values().get(
-        spreadsheetId=_spreadsheet_id(), range=f"{tab}!U2:U10000"
-    ).execute().get("values", [])
-    if existing:
-        normalized = []
-        for row in existing:
-            value = str(row[0]).strip() if row else ""
-            normalized.append([value if value in {"New", "Bought", "Shipped"} else "New"])
-        service.spreadsheets().values().update(
-            spreadsheetId=_spreadsheet_id(), range=f"{tab}!U2:U{len(normalized)+1}",
-            valueInputOption="RAW", body={"values": normalized},
-        ).execute()
-
-    requests.extend([
         {"updateSheetProperties": {
             "properties": {"sheetId": sid, "gridProperties": {"frozenRowCount": 1}},
             "fields": "gridProperties.frozenRowCount",
@@ -379,40 +351,24 @@ def _apply_sheet_design(service):
             "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment,wrapStrategy)",
         }},
         {"repeatCell": {
-            "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000, "startColumnIndex": 0, "endColumnIndex": 23},
+            "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 1000, "startColumnIndex": 0, "endColumnIndex": 23},
             "cell": {"userEnteredFormat": {"verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP", "textFormat": {"fontSize": 10}}},
             "fields": "userEnteredFormat(verticalAlignment,wrapStrategy,textFormat.fontSize)",
         }},
-        {"setDataValidation": {
-            "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000, "startColumnIndex": 20, "endColumnIndex": 21},
-            "rule": {"condition": {"type": "ONE_OF_LIST", "values": [
-                {"userEnteredValue": "New"}, {"userEnteredValue": "Bought"}, {"userEnteredValue": "Shipped"}
-            ]}, "strict": True, "showCustomUi": True},
+        {"repeatCell": {
+            "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 1000, "startColumnIndex": 5, "endColumnIndex": 6},
+            "cell": {"userEnteredFormat": {"numberFormat": {"type": "TEXT"}}},
+            "fields": "userEnteredFormat.numberFormat",
         }},
-        {"addConditionalFormatRule": {"index": 0, "rule": {
-            "ranges": [{"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000, "startColumnIndex": 0, "endColumnIndex": 23}],
-            "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": '=$U2="New"'}]},
-                "format": {"backgroundColor": {"red": 0.96, "green": 0.78, "blue": 0.78}}},
-        }}},
-        {"addConditionalFormatRule": {"index": 0, "rule": {
-            "ranges": [{"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000, "startColumnIndex": 0, "endColumnIndex": 23}],
-            "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": '=$U2="Bought"'}]},
-                "format": {"backgroundColor": {"red": 1.0, "green": 0.86, "blue": 0.67}}},
-        }}},
-        {"addConditionalFormatRule": {"index": 0, "rule": {
-            "ranges": [{"sheetId": sid, "startRowIndex": 1, "endRowIndex": 10000, "startColumnIndex": 0, "endColumnIndex": 23}],
-            "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": '=$U2="Shipped"'}]},
-                "format": {"backgroundColor": {"red": 0.76, "green": 0.90, "blue": 0.80}}},
-        }}},
         {"updateDimensionProperties": {
             "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 0, "endIndex": 1},
             "properties": {"pixelSize": 42}, "fields": "pixelSize",
         }},
         {"updateDimensionProperties": {
-            "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 1, "endIndex": 10000},
+            "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 1, "endIndex": 1000},
             "properties": {"pixelSize": 84}, "fields": "pixelSize",
         }},
-    ])
+    ]
     widths = {
         0: 125, 1: 145, 2: 145, 3: 170, 4: 210, 5: 135, 6: 175, 7: 145,
         8: 105, 9: 220, 10: 155, 11: 90, 12: 90, 13: 110, 14: 110,
@@ -426,7 +382,6 @@ def _apply_sheet_design(service):
     service.spreadsheets().batchUpdate(
         spreadsheetId=_spreadsheet_id(), body={"requests": requests}
     ).execute()
-    os.makedirs(os.path.dirname(marker), exist_ok=True)
     with open(marker, "w", encoding="utf-8") as marker_file:
         marker_file.write(datetime.utcnow().isoformat() + "Z")
 
