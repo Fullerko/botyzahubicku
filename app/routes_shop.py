@@ -424,6 +424,29 @@ def _mark_paid_authorized():
     return True, '', 200
 
 
+def _sync_paid_order_to_google_sheets_now(order_number):
+    """Best-effort immediate export after a payment callback; hourly job remains fallback."""
+    try:
+        from .google_sheets_sync import sync_paid_orders_to_google_sheets
+        result = sync_paid_orders_to_google_sheets(limit=50)
+        current_app.logger.info(
+            "Immediate Google Sheets sync after payment for %s: %s",
+            order_number,
+            result,
+        )
+        if not result.get("ok"):
+            current_app.logger.error(
+                "Immediate Google Sheets sync failed for %s: %s",
+                order_number,
+                result,
+            )
+    except Exception:
+        current_app.logger.exception(
+            "Immediate Google Sheets sync crashed after payment for %s",
+            order_number,
+        )
+
+
 @shop_bp.route("/api/mark-paid", methods=["POST"])
 def mark_paid_api():
     authorized, reason, status_code = _mark_paid_authorized()
@@ -451,9 +474,10 @@ def mark_paid_api():
         }), 404
 
     if order.payment_status == "paid":
+        _sync_paid_order_to_google_sheets_now(order.order_number)
         return jsonify({
             "ok": True,
-            "reason": "already paid",
+            "reason": "already paid; Google Sheets sync checked",
             "order_id": order.id
         }), 200
 
@@ -467,6 +491,10 @@ def mark_paid_api():
             partner.commission_balance = (partner.commission_balance or 0) + (order.affiliate_commission_amount or 0)
 
     db.session.commit()
+
+    # Export immediately after the payment is committed. The hourly scheduler
+    # remains a retry/fallback if Google Sheets is temporarily unavailable.
+    _sync_paid_order_to_google_sheets_now(order.order_number)
 
     # Sumool odesílání je záměrně odpojené; objednávky se po platbě posílají jen do WooCommerce.
 
