@@ -322,16 +322,33 @@ def _sheet_id(service):
 
 def _design_marker_path():
     marker_dir = "/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else current_app.instance_path
-    return os.path.join(marker_dir, ".google_sheets_supplier_design_v3")
+    return os.path.join(marker_dir, ".google_sheets_supplier_design_v4")
 
 
 def _apply_sheet_design(service):
-    """Apply supplier dropdowns, row colors and sheet formatting once per design version."""
+    """Apply supplier dropdowns and row colors; v4 forcibly refreshes old rules."""
     marker = _design_marker_path()
     if os.path.exists(marker):
         return
     sid = _sheet_id(service)
     tab = _quoted_tab()
+
+    # Remove existing conditional-format rules first. This makes the update
+    # deterministic and prevents stale/duplicated rules from older versions.
+    metadata = service.spreadsheets().get(
+        spreadsheetId=_spreadsheet_id(),
+        fields="sheets(properties(sheetId,title),conditionalFormats)",
+    ).execute()
+    sheet_meta = next(
+        (item for item in metadata.get("sheets", [])
+         if item.get("properties", {}).get("sheetId") == sid),
+        {},
+    )
+    old_rules = sheet_meta.get("conditionalFormats", [])
+    requests = [
+        {"deleteConditionalFormatRule": {"sheetId": sid, "index": index}}
+        for index in reversed(range(len(old_rules)))
+    ]
 
     # Convert legacy values such as Paid/blank to New, while preserving valid supplier choices.
     existing = service.spreadsheets().values().get(
@@ -347,7 +364,7 @@ def _apply_sheet_design(service):
             valueInputOption="RAW", body={"values": normalized},
         ).execute()
 
-    requests = [
+    requests.extend([
         {"updateSheetProperties": {
             "properties": {"sheetId": sid, "gridProperties": {"frozenRowCount": 1}},
             "fields": "gridProperties.frozenRowCount",
@@ -395,7 +412,7 @@ def _apply_sheet_design(service):
             "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 1, "endIndex": 10000},
             "properties": {"pixelSize": 84}, "fields": "pixelSize",
         }},
-    ]
+    ])
     widths = {
         0: 125, 1: 145, 2: 145, 3: 170, 4: 210, 5: 135, 6: 175, 7: 145,
         8: 105, 9: 220, 10: 155, 11: 90, 12: 90, 13: 110, 14: 110,
