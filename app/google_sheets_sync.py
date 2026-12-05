@@ -1,8 +1,8 @@
-"""Reliable export of paid BotyZaHubicku orders to the supplier Google Sheet.
+"""Export paid BotyZaHubicku orders to the supplier Google Sheet.
 
-The local shop database remains authoritative. The supplier owns only the
-"Order Status", "Weight (g)" and "Tracking Number" columns in Google Sheets;
-subsequent exports never overwrite those columns once a row exists.
+The local shop database remains authoritative. Supplier-owned columns are
+Order Status, Weight (g), and Tracking Number. They are never overwritten by
+normal synchronization after the row has been created.
 """
 
 import json
@@ -10,7 +10,7 @@ import logging
 import os
 from contextlib import contextmanager
 from datetime import datetime
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from flask import current_app
 from sqlalchemy import or_
@@ -20,101 +20,49 @@ from .color_translation import translate_color
 from .models import Order
 
 LOGGER = logging.getLogger(__name__)
-
 DEFAULT_SPREADSHEET_ID = "1bpd1V39NY0_qN3rq18955iB1QurDEaBdi-L_ddGt3WU"
 DEFAULT_SHEET_NAME = "List 1"
+DEFAULT_PUBLIC_SITE_URL = "https://botyzahubicku.cz"
 STORE_NAME = "BotyZaHubicku"
 
-# New supplier-facing layout. Shipping Method has been removed. Products now
-# contains clickable 1688 source links, with variant data in separate columns.
+# A:W. Product picture is placed between Color and Subtotal.
 HEADERS = [
-    "Order Number",
-    "Store",
-    "Order Date",
-    "Customer Name",
-    "Email",
-    "Phone",
-    "Street",
-    "City",
-    "Postal Code",
-    "Customer Note",
-    "Products",
-    "Size",
-    "Quantity",
-    "Color",
-    "Subtotal (CZK)",
-    "Discount (CZK)",
-    "Shipping (CZK)",
-    "Total (CZK)",
-    "Payment Status",
-    "Order Status",
-    "Weight (g)",
-    "Tracking Number",
+    "Order Number", "Store", "Order Date", "Customer Name", "Email", "Phone",
+    "Street", "City", "Postal Code", "Customer Note", "Products", "Size",
+    "Quantity", "Color", "Product picture", "Subtotal (CZK)",
+    "Discount (CZK)", "Shipping (CZK)", "Total (CZK)", "Payment Status",
+    "Order Status", "Weight (g)", "Tracking Number",
 ]
 
-# Previous layout already in use before Tracking Number was added (A:U).
-PREVIOUS_HEADERS = HEADERS[:-1]
-
-
-# Exact layout previously installed in the sheet. When detected, the first sync
-# migrates existing rows from the database and removes the old Shipping Method
-# column without requiring the user to clear the sheet manually.
+# Supported layouts previously deployed.
+V22_HEADERS = [
+    "Order Number", "Store", "Order Date", "Customer Name", "Email", "Phone",
+    "Street", "City", "Postal Code", "Customer Note", "Products", "Size",
+    "Quantity", "Color", "Subtotal (CZK)", "Discount (CZK)",
+    "Shipping (CZK)", "Total (CZK)", "Payment Status", "Order Status",
+    "Weight (g)", "Tracking Number",
+]
+V21_HEADERS = V22_HEADERS[:-1]
 LEGACY_HEADERS = [
-    "Order Number",
-    "Store",
-    "Order Date",
-    "Customer Name",
-    "Email",
-    "Phone",
-    "Street",
-    "City",
-    "Postal Code",
-    "Shipping Method",
-    "Customer Note",
-    "Products",
-    "Subtotal (CZK)",
-    "Discount (CZK)",
-    "Shipping (CZK)",
-    "Total (CZK)",
-    "Payment Status",
-    "Order Status",
+    "Order Number", "Store", "Order Date", "Customer Name", "Email", "Phone",
+    "Street", "City", "Postal Code", "Shipping Method", "Customer Note",
+    "Products", "Subtotal (CZK)", "Discount (CZK)", "Shipping (CZK)",
+    "Total (CZK)", "Payment Status", "Order Status",
 ]
 
 ORDER_STATUS_TRANSLATIONS = {
-    "nova": "New",
-    "novy": "New",
-    "zaplaceno": "Paid",
-    "zaplacena": "Paid",
-    "odeslana": "Shipped",
-    "odeslano": "Shipped",
-    "odeslan": "Shipped",
-    "dokoncena": "Completed",
-    "dokonceno": "Completed",
-    "stornovano": "Cancelled",
-    "stornovana": "Cancelled",
-    "zruseno": "Cancelled",
-    "vraceno": "Returned",
-    "vracena": "Returned",
-    "pending": "Pending",
-    "paid": "Paid",
-    "shipped": "Shipped",
-    "sent": "Shipped",
-    "completed": "Completed",
-    "cancelled": "Cancelled",
-    "canceled": "Cancelled",
-    "returned": "Returned",
+    "nova": "New", "novy": "New", "zaplaceno": "Paid", "zaplacena": "Paid",
+    "odeslana": "Shipped", "odeslano": "Shipped", "odeslan": "Shipped",
+    "dokoncena": "Completed", "dokonceno": "Completed", "stornovano": "Cancelled",
+    "stornovana": "Cancelled", "zruseno": "Cancelled", "vraceno": "Returned",
+    "vracena": "Returned", "pending": "Pending", "paid": "Paid",
+    "shipped": "Shipped", "sent": "Shipped", "completed": "Completed",
+    "cancelled": "Cancelled", "canceled": "Cancelled", "returned": "Returned",
 }
-
 PAYMENT_STATUS_TRANSLATIONS = {
-    "paid": "Paid",
-    "pending": "Pending",
-    "unpaid": "Unpaid",
-    "failed": "Failed",
-    "refunded": "Refunded",
-    "zaplaceno": "Paid",
-    "nezaplaceno": "Unpaid",
-    "ceka na platbu": "Pending",
-    "vraceno": "Refunded",
+    "paid": "Paid", "pending": "Pending", "unpaid": "Unpaid", "failed": "Failed",
+    "refunded": "Refunded", "zaplaceno": "Paid", "nezaplaceno": "Unpaid",
+    "ceka na platbu": "Pending", "vraceno": "Refunded",
 }
 
 
@@ -131,30 +79,18 @@ def _sheet_name():
 
 
 def _build_service():
-    """Create an authenticated Sheets client from a Render secret or JSON file."""
     from google.oauth2.service_account import Credentials
     from googleapiclient.discovery import build
 
     raw_json = _get_setting("GOOGLE_SERVICE_ACCOUNT_JSON")
     credentials_file = _get_setting("GOOGLE_SERVICE_ACCOUNT_FILE")
-
+    scopes = ["https://www.googleapis.com/auth/spreadsheets"]
     if raw_json:
-        info = json.loads(raw_json)
-        credentials = Credentials.from_service_account_info(
-            info,
-            scopes=["https://www.googleapis.com/auth/spreadsheets"],
-        )
+        credentials = Credentials.from_service_account_info(json.loads(raw_json), scopes=scopes)
     elif credentials_file and os.path.isfile(credentials_file):
-        credentials = Credentials.from_service_account_file(
-            credentials_file,
-            scopes=["https://www.googleapis.com/auth/spreadsheets"],
-        )
+        credentials = Credentials.from_service_account_file(credentials_file, scopes=scopes)
     else:
-        raise RuntimeError(
-            "Google Sheets is not configured. Set GOOGLE_SERVICE_ACCOUNT_JSON "
-            "in Render Environment."
-        )
-
+        raise RuntimeError("Set GOOGLE_SERVICE_ACCOUNT_JSON in Render Environment.")
     return build("sheets", "v4", credentials=credentials, cache_discovery=False)
 
 
@@ -164,7 +100,6 @@ def _quoted_tab():
 
 def _normal_status(value, translations):
     import unicodedata
-
     normalized = unicodedata.normalize("NFKD", str(value or ""))
     normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
     normalized = " ".join(normalized.casefold().strip().split())
@@ -179,45 +114,89 @@ def _translate_payment_status(value):
     return _normal_status(value, PAYMENT_STATUS_TRANSLATIONS)
 
 
-def _valid_product_url(value):
+def _phone_with_country_code(value):
+    """Normalize Czech local phone numbers to +420; preserve other international codes."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    compact = "".join(ch for ch in raw if ch.isdigit() or ch == "+")
+    if compact.startswith("00"):
+        compact = "+" + compact[2:]
+    if compact.startswith("+"):
+        return compact
+    digits = "".join(ch for ch in compact if ch.isdigit())
+    if digits.startswith("420") and len(digits) >= 12:
+        return "+" + digits
+    # The shop's default market is Czechia. A plain 9-digit number is Czech.
+    if len(digits) == 9:
+        return "+420" + digits
+    return "+" + digits if digits else raw
+
+
+def _valid_http_url(value):
     value = str(value or "").strip()
     if not value:
         return ""
     parsed = urlparse(value)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return ""
-    return value
+    return value if parsed.scheme in {"http", "https"} and parsed.netloc else ""
+
+
+def _product_items(order):
+    return list(getattr(order, "items", []) or [])
 
 
 def _product_urls(order):
     urls = []
-    for item in order.items:
+    for item in _product_items(order):
         product = getattr(item, "product", None)
-        url = _valid_product_url(getattr(product, "source_url", "") if product else "")
+        url = _valid_http_url(getattr(product, "source_url", "") if product else "")
         if url:
             urls.append(url)
     return urls
 
 
-def _products_formula(order):
-    """Return clickable source links using Czech-locale formula separators.
+def _product_link_text_and_runs(order):
+    """Create one separately clickable rich-text link per ordered product."""
+    labels = []
+    runs = []
+    offset = 0
+    for index, url in enumerate(_product_urls(order), start=1):
+        label = f"1688 Product {index}"
+        labels.append(label)
+        runs.append({
+            "startIndex": offset,
+            "format": {
+                "link": {"uri": url},
+                "foregroundColor": {"red": 0.12, "green": 0.36, "blue": 0.78},
+                "underline": True,
+            },
+        })
+        offset += len(label) + 1
+    return "\n".join(labels), runs
 
-    Product.source_url is the URL entered in Admin > Products > New > URL.
-    Google Sheets in Czech locale expects semicolons between HYPERLINK args.
-    """
-    urls = _product_urls(order)
-    if not urls:
-        return ""
-    formulas = []
-    for url in urls:
-        escaped = url.replace('"', '""')
-        formulas.append(f'HYPERLINK("{escaped}";"{escaped}")')
-    return "=" + '&CHAR(10)&'.join(formulas)
+
+def _public_product_image_url(order):
+    """Resolve the first ordered product's main image to a public HTTPS URL."""
+    items = _product_items(order)
+    for item in items:
+        product = getattr(item, "product", None)
+        image = str(getattr(product, "image", "") if product else "").strip()
+        if not image or image == "default-product.svg":
+            continue
+        valid = _valid_http_url(image)
+        if valid:
+            return valid
+        filename = image.rsplit("/", 1)[-1]
+        if not filename:
+            continue
+        base = _get_setting("PUBLIC_SITE_URL", DEFAULT_PUBLIC_SITE_URL).rstrip("/")
+        return f"{base}/uploads/{quote(filename)}"
+    return ""
 
 
 def _item_column_values(order, attribute, translator=None):
     values = []
-    for item in order.items:
+    for item in _product_items(order):
         value = getattr(item, attribute, "")
         if translator:
             value = translator(value)
@@ -227,37 +206,29 @@ def _item_column_values(order, attribute, translator=None):
 
 def _order_values(order):
     created = order.created_at.strftime("%Y-%m-%d %H:%M") if order.created_at else ""
+    image_url = _public_product_image_url(order)
     return [
-        str(order.order_number or ""),                         # A Order Number
-        STORE_NAME,                                             # B Store
-        created,                                                 # C Order Date
-        str(order.customer_name or ""),                         # D Customer Name
-        str(order.email or ""),                                 # E Email
-        str(order.phone or ""),                                 # F Phone
-        str(order.street or ""),                                # G Street
-        str(order.city or ""),                                  # H City
-        str(order.postal_code or ""),                           # I Postal Code
-        str(order.note or ""),                                  # J Customer Note
-        "\n".join(_product_urls(order)),                       # K Products (formula written separately)
-        _item_column_values(order, "size"),                     # L Size
-        _item_column_values(order, "quantity"),                 # M Quantity
-        _item_column_values(order, "color", translate_color),   # N Color
-        round(float(order.subtotal or 0), 2),                    # O Subtotal
-        round(float(order.discount_amount or 0), 2),             # P Discount
-        round(float(order.shipping_price or 0), 2),              # Q Shipping
-        round(float(order.total_price or 0), 2),                 # R Total
-        _translate_payment_status(order.payment_status),         # S Payment Status
-        _translate_order_status(order.status),                   # T Order Status (supplier-owned after creation)
-        "",                                                      # U Weight (g), supplier-owned
-        "",                                                      # V Tracking Number, supplier-owned
+        str(order.order_number or ""), STORE_NAME, created,
+        str(order.customer_name or ""), str(order.email or ""),
+        _phone_with_country_code(order.phone), str(order.street or ""),
+        str(order.city or ""), str(order.postal_code or ""), str(order.note or ""),
+        "",  # K Products rich text links are written separately.
+        _item_column_values(order, "size"),
+        _item_column_values(order, "quantity"),
+        _item_column_values(order, "color", translate_color),
+        "",  # O Product picture IMAGE() formula is written separately.
+        round(float(order.subtotal or 0), 2),
+        round(float(order.discount_amount or 0), 2),
+        round(float(order.shipping_price or 0), 2),
+        round(float(order.total_price or 0), 2),
+        _translate_payment_status(order.payment_status),
+        _translate_order_status(order.status), "", "",
     ]
 
 
 def _find_existing_row(service, order_number):
-    tab = _quoted_tab()
     result = service.spreadsheets().values().get(
-        spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A2:A",
+        spreadsheetId=_spreadsheet_id(), range=f"{_quoted_tab()}!A2:A"
     ).execute()
     for row_number, values in enumerate(result.get("values", []), start=2):
         if values and str(values[0]).strip() == str(order_number):
@@ -265,18 +236,35 @@ def _find_existing_row(service, order_number):
     return None
 
 
-def _write_products_formula(service, row_number, order):
-    formula = _products_formula(order)
-    if not formula:
-        # Clear a stale link if a product's source URL was removed.
-        service.spreadsheets().values().clear(
-            spreadsheetId=_spreadsheet_id(),
-            range=f"{_quoted_tab()}!K{row_number}",
-        ).execute()
-        return
+def _write_rich_product_links(service, row_number, order):
+    text, runs = _product_link_text_and_runs(order)
+    cell = {"userEnteredValue": {"stringValue": text}}
+    if runs:
+        cell["textFormatRuns"] = runs
+    service.spreadsheets().batchUpdate(
+        spreadsheetId=_spreadsheet_id(),
+        body={"requests": [{
+            "updateCells": {
+                "range": {
+                    "sheetId": _sheet_id(service),
+                    "startRowIndex": row_number - 1,
+                    "endRowIndex": row_number,
+                    "startColumnIndex": 10,
+                    "endColumnIndex": 11,
+                },
+                "rows": [{"values": [cell]}],
+                "fields": "userEnteredValue,textFormatRuns",
+            }
+        }]},
+    ).execute()
+
+
+def _write_product_picture(service, row_number, order):
+    url = _public_product_image_url(order)
+    formula = f'=IMAGE("{url}";4;84;84)' if url else ""
     service.spreadsheets().values().update(
         spreadsheetId=_spreadsheet_id(),
-        range=f"{_quoted_tab()}!K{row_number}",
+        range=f"{_quoted_tab()}!O{row_number}",
         valueInputOption="USER_ENTERED",
         body={"values": [[formula]]},
     ).execute()
@@ -286,38 +274,28 @@ def _write_order(service, order):
     tab = _quoted_tab()
     values = _order_values(order)
     existing_row = _find_existing_row(service, order.order_number)
-
     if existing_row:
-        # A:S belongs to the shop. T:V belongs to the supplier and is never
-        # overwritten by normal retries or later shop-side updates.
+        # A:T is shop-owned. U:W is supplier-owned.
         service.spreadsheets().values().update(
-            spreadsheetId=_spreadsheet_id(),
-            range=f"{tab}!A{existing_row}:S{existing_row}",
-            valueInputOption="RAW",
-            body={"values": [values[:19]]},
+            spreadsheetId=_spreadsheet_id(), range=f"{tab}!A{existing_row}:T{existing_row}",
+            valueInputOption="RAW", body={"values": [values[:20]]},
         ).execute()
-        supplier_fields = service.spreadsheets().values().get(
-            spreadsheetId=_spreadsheet_id(),
-            range=f"{tab}!T{existing_row}:V{existing_row}",
+        supplier = service.spreadsheets().values().get(
+            spreadsheetId=_spreadsheet_id(), range=f"{tab}!U{existing_row}:W{existing_row}"
         ).execute().get("values", [[]])
-        supplier_values = supplier_fields[0] if supplier_fields else []
-        # Fill an empty status once, but preserve any value the supplier entered.
-        if not supplier_values or not str(supplier_values[0] if supplier_values else "").strip():
+        supplier_values = supplier[0] if supplier else []
+        if not (len(supplier_values) > 0 and str(supplier_values[0]).strip()):
             service.spreadsheets().values().update(
-                spreadsheetId=_spreadsheet_id(),
-                range=f"{tab}!T{existing_row}",
-                valueInputOption="RAW",
-                body={"values": [[values[19]]]},
+                spreadsheetId=_spreadsheet_id(), range=f"{tab}!U{existing_row}",
+                valueInputOption="RAW", body={"values": [[values[20]]]},
             ).execute()
-        _write_products_formula(service, existing_row, order)
+        _write_rich_product_links(service, existing_row, order)
+        _write_product_picture(service, existing_row, order)
         return existing_row
 
     result = service.spreadsheets().values().append(
-        spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A:V",
-        valueInputOption="RAW",
-        insertDataOption="INSERT_ROWS",
-        body={"values": [values]},
+        spreadsheetId=_spreadsheet_id(), range=f"{tab}!A:W", valueInputOption="RAW",
+        insertDataOption="INSERT_ROWS", body={"values": [values]},
     ).execute()
     updated_range = result.get("updates", {}).get("updatedRange", "")
     try:
@@ -325,159 +303,180 @@ def _write_order(service, order):
     except (ValueError, IndexError):
         row_number = _find_existing_row(service, order.order_number)
     if row_number:
-        _write_products_formula(service, row_number, order)
+        _write_rich_product_links(service, row_number, order)
+        _write_product_picture(service, row_number, order)
     return row_number
 
 
-def _legacy_row_to_new(row):
-    """Best-effort conversion for a legacy row whose order is no longer local."""
-    old = list(row or [])
-    old += [""] * max(0, len(LEGACY_HEADERS) - len(old))
-    return [
-        old[0], old[1], old[2], old[3], old[4], old[5], old[6], old[7], old[8],
-        old[10], old[11], "", "", "", old[12], old[13], old[14], old[15],
-        old[16], _translate_order_status(old[17]), "", "",
-    ]
-
-
-def _migrate_legacy_sheet(service):
-    """Remove Shipping Method and rebuild rows from current local order data."""
-    tab = _quoted_tab()
-    result = service.spreadsheets().values().get(
-        spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A2:R",
+def _sheet_id(service):
+    metadata = service.spreadsheets().get(
+        spreadsheetId=_spreadsheet_id(), fields="sheets.properties"
     ).execute()
-    existing_rows = result.get("values", [])
-    if not existing_rows:
-        service.spreadsheets().values().update(
-            spreadsheetId=_spreadsheet_id(),
-            range=f"{tab}!A1:V1",
-            valueInputOption="RAW",
-            body={"values": [HEADERS]},
-        ).execute()
-        current_app.logger.info("Google Sheets supplier columns migrated to the new layout.")
+    for sheet in metadata.get("sheets", []):
+        properties = sheet.get("properties", {})
+        if properties.get("title") == _sheet_name():
+            return properties["sheetId"]
+    raise RuntimeError(f"Google Sheets tab '{_sheet_name()}' was not found.")
+
+
+def _design_marker_path():
+    marker_dir = "/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else current_app.instance_path
+    return os.path.join(marker_dir, ".google_sheets_supplier_design_v1")
+
+
+def _apply_sheet_design(service):
+    """Apply compact supplier-friendly formatting once, without changing cell data."""
+    marker = _design_marker_path()
+    if os.path.exists(marker):
         return
-
-    order_numbers = [str(row[0]).strip() for row in existing_rows if row and str(row[0]).strip()]
-    orders = (
-        Order.query.filter(Order.order_number.in_(order_numbers)).all()
-        if order_numbers else []
-    )
-    orders_by_number = {str(order.order_number): order for order in orders}
-    updates = []
-    formula_updates = []
-    for row_number, old_row in enumerate(existing_rows, start=2):
-        order_number = str(old_row[0]).strip() if old_row else ""
-        order = orders_by_number.get(order_number)
-        if order:
-            new_values = _order_values(order)
-            # Preserve a supplier status already present in the old status column,
-            # translating known Czech values to English.
-            old_status = old_row[17] if len(old_row) > 17 else ""
-            if str(old_status or "").strip():
-                new_values[19] = _translate_order_status(old_status)
-            formula = _products_formula(order)
-            if formula:
-                new_values[10] = ""
-                formula_updates.append({
-                    "range": f"{tab}!K{row_number}",
-                    "values": [[formula]],
-                })
-        else:
-            new_values = _legacy_row_to_new(old_row)
-        updates.append({
-            "range": f"{tab}!A{row_number}:U{row_number}",
-            "values": [new_values],
-        })
-
-    if updates:
-        service.spreadsheets().values().batchUpdate(
-            spreadsheetId=_spreadsheet_id(),
-            body={"valueInputOption": "RAW", "data": updates},
-        ).execute()
-    if formula_updates:
-        service.spreadsheets().values().batchUpdate(
-            spreadsheetId=_spreadsheet_id(),
-            body={"valueInputOption": "USER_ENTERED", "data": formula_updates},
-        ).execute()
-
-    # Change the header only after all existing rows have been migrated.
-    service.spreadsheets().values().update(
-        spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A1:V1",
-        valueInputOption="RAW",
-        body={"values": [HEADERS]},
+    sid = _sheet_id(service)
+    requests = [
+        {"updateSheetProperties": {
+            "properties": {"sheetId": sid, "gridProperties": {"frozenRowCount": 1}},
+            "fields": "gridProperties.frozenRowCount",
+        }},
+        {"repeatCell": {
+            "range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": 23},
+            "cell": {"userEnteredFormat": {
+                "backgroundColor": {"red": 0.10, "green": 0.16, "blue": 0.27},
+                "textFormat": {"foregroundColor": {"red": 1, "green": 1, "blue": 1}, "bold": True, "fontSize": 10},
+                "horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP",
+            }},
+            "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment,wrapStrategy)",
+        }},
+        {"repeatCell": {
+            "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 1000, "startColumnIndex": 0, "endColumnIndex": 23},
+            "cell": {"userEnteredFormat": {"verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP", "textFormat": {"fontSize": 10}}},
+            "fields": "userEnteredFormat(verticalAlignment,wrapStrategy,textFormat.fontSize)",
+        }},
+        {"repeatCell": {
+            "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": 1000, "startColumnIndex": 5, "endColumnIndex": 6},
+            "cell": {"userEnteredFormat": {"numberFormat": {"type": "TEXT"}}},
+            "fields": "userEnteredFormat.numberFormat",
+        }},
+        {"updateDimensionProperties": {
+            "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 0, "endIndex": 1},
+            "properties": {"pixelSize": 42}, "fields": "pixelSize",
+        }},
+        {"updateDimensionProperties": {
+            "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 1, "endIndex": 1000},
+            "properties": {"pixelSize": 88}, "fields": "pixelSize",
+        }},
+    ]
+    widths = {
+        0: 125, 1: 145, 2: 145, 3: 170, 4: 210, 5: 135, 6: 175, 7: 145,
+        8: 105, 9: 220, 10: 155, 11: 90, 12: 90, 13: 110, 14: 110,
+        15: 115, 16: 115, 17: 110, 18: 115, 19: 120, 20: 125, 21: 100, 22: 170,
+    }
+    for index, width in widths.items():
+        requests.append({"updateDimensionProperties": {
+            "range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": index, "endIndex": index + 1},
+            "properties": {"pixelSize": width}, "fields": "pixelSize",
+        }})
+    service.spreadsheets().batchUpdate(
+        spreadsheetId=_spreadsheet_id(), body={"requests": requests}
     ).execute()
-    current_app.logger.info(
-        "Google Sheets supplier layout migrated: %s legacy rows processed.",
-        len(existing_rows),
-    )
+    with open(marker, "w", encoding="utf-8") as marker_file:
+        marker_file.write(datetime.utcnow().isoformat() + "Z")
 
 
-def _migrate_previous_sheet(service):
-    """Add Tracking Number and refresh product URLs for the existing A:U layout.
+def _read_sheet_rows(service, end_col):
+    return service.spreadsheets().values().get(
+        spreadsheetId=_spreadsheet_id(), range=f"{_quoted_tab()}!A2:{end_col}"
+    ).execute().get("values", [])
 
-    Rebuilds shop-owned columns from the database where possible, while keeping
-    supplier-entered Order Status and Weight (g). Tracking Number is new and
-    therefore starts empty. Rows without a matching database order are retained.
-    """
+
+def _supplier_fields_from_old_row(row, old_layout):
+    padded = list(row or [])
+    if old_layout == "v22":
+        padded += [""] * max(0, 22 - len(padded))
+        return padded[19], padded[20], padded[21]
+    if old_layout == "v21":
+        padded += [""] * max(0, 21 - len(padded))
+        return padded[19], padded[20], ""
+    padded += [""] * max(0, 18 - len(padded))
+    return padded[17], "", ""
+
+
+def _rebuild_rows_for_new_layout(service, old_rows, old_layout):
     tab = _quoted_tab()
-    result = service.spreadsheets().values().get(
-        spreadsheetId=_spreadsheet_id(), range=f"{tab}!A2:U"
-    ).execute()
-    old_rows = result.get("values", [])
-    order_numbers = [str(row[0]).strip() for row in old_rows if row and str(row[0]).strip()]
-    orders = (
-        Order.query.filter(Order.order_number.in_(list(dict.fromkeys(order_numbers)))).all()
-        if order_numbers else []
-    )
+    order_numbers = list(dict.fromkeys(
+        str(row[0]).strip() for row in old_rows if row and str(row[0]).strip()
+    ))
+    orders = Order.query.filter(Order.order_number.in_(order_numbers)).all() if order_numbers else []
     orders_by_number = {str(order.order_number): order for order in orders}
+    missing = [number for number in order_numbers if number not in orders_by_number]
+    if missing:
+        raise RuntimeError(
+            "Sheet layout migration stopped safely; these orders were not found in the shop database: "
+            + ", ".join(missing[:20])
+        )
 
-    rebuilt_rows = []
-    formula_updates = []
-    for row_number, old_row in enumerate(old_rows, start=2):
-        padded = list(old_row or []) + [""] * max(0, 21 - len(old_row or []))
-        order_number = str(padded[0] or "").strip()
-        order = orders_by_number.get(order_number)
-        if order:
-            values = _order_values(order)
-            # Keep supplier-owned fields from their existing columns.
-            values[19] = _translate_order_status(padded[19]) if str(padded[19] or "").strip() else _translate_order_status(order.status)
-            values[20] = padded[20]
-            formula = _products_formula(order)
-            if formula:
-                values[10] = ""
-                formula_updates.append({"range": f"{tab}!K{row_number}", "values": [[formula]]})
-        else:
-            # Preserve an unmatched historical row and append the new blank field.
-            values = padded[:21] + [""]
-        rebuilt_rows.append(values)
+    rows = []
+    for row in old_rows:
+        number = str(row[0]).strip()
+        order = orders_by_number[number]
+        status, weight, tracking = _supplier_fields_from_old_row(row, old_layout)
+        values = _order_values(order)
+        values[20] = _translate_order_status(status) if str(status or "").strip() else _translate_order_status(order.status)
+        values[21] = weight
+        values[22] = tracking
+        rows.append((order, values))
 
-    if rebuilt_rows:
-        service.spreadsheets().values().update(
-            spreadsheetId=_spreadsheet_id(),
-            range=f"{tab}!A2:V{len(rebuilt_rows) + 1}",
-            valueInputOption="RAW", body={"values": rebuilt_rows},
-        ).execute()
-    if formula_updates:
-        service.spreadsheets().values().batchUpdate(
-            spreadsheetId=_spreadsheet_id(),
-            body={"valueInputOption": "USER_ENTERED", "data": formula_updates},
-        ).execute()
+    # Do not clear existing values until every row has been recovered from DB.
+    service.spreadsheets().values().clear(
+        spreadsheetId=_spreadsheet_id(), range=f"{tab}!A2:W"
+    ).execute()
     service.spreadsheets().values().update(
-        spreadsheetId=_spreadsheet_id(), range=f"{tab}!A1:V1",
+        spreadsheetId=_spreadsheet_id(), range=f"{tab}!A1:W1",
         valueInputOption="RAW", body={"values": [HEADERS]},
     ).execute()
-    current_app.logger.info(
-        "Google Sheets layout migrated to Tracking Number: %s rows processed.",
-        len(rebuilt_rows),
-    )
+    if rows:
+        service.spreadsheets().values().update(
+            spreadsheetId=_spreadsheet_id(), range=f"{tab}!A2:W{len(rows)+1}",
+            valueInputOption="RAW", body={"values": [values for _, values in rows]},
+        ).execute()
+        for row_number, (order, _) in enumerate(rows, start=2):
+            _write_rich_product_links(service, row_number, order)
+            _write_product_picture(service, row_number, order)
+    current_app.logger.info("Google Sheets layout migrated to Product picture column: %s rows.", len(rows))
+
+
+def _ensure_headers(service):
+    tab = _quoted_tab()
+    existing = service.spreadsheets().values().get(
+        spreadsheetId=_spreadsheet_id(), range=f"{tab}!A1:W1"
+    ).execute().get("values", [])
+    actual = [str(value).strip() for value in existing[0]] if existing else []
+    if actual == HEADERS:
+        _apply_sheet_design(service)
+        return
+    if not actual:
+        service.spreadsheets().values().update(
+            spreadsheetId=_spreadsheet_id(), range=f"{tab}!A1:W1",
+            valueInputOption="RAW", body={"values": [HEADERS]},
+        ).execute()
+        _apply_sheet_design(service)
+        return
+
+    if actual == V22_HEADERS:
+        old_rows, layout = _read_sheet_rows(service, "V"), "v22"
+    elif actual == V21_HEADERS:
+        old_rows, layout = _read_sheet_rows(service, "U"), "v21"
+    elif actual == LEGACY_HEADERS:
+        old_rows, layout = _read_sheet_rows(service, "R"), "legacy"
+    else:
+        raise RuntimeError(
+            "Google Sheets headers do not match supported layouts. Expected current A:W headers: "
+            + " | ".join(HEADERS)
+        )
+    _rebuild_rows_for_new_layout(service, old_rows, layout)
+    _apply_sheet_design(service)
 
 
 def _repair_marker_path():
-    """Persistent one-time marker for the manual Render layout repair."""
     marker_dir = "/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else current_app.instance_path
-    return os.path.join(marker_dir, ".google_sheets_layout_repaired_v4")
+    return os.path.join(marker_dir, ".google_sheets_layout_repaired_v5")
 
 
 def _repair_requested():
@@ -485,149 +484,54 @@ def _repair_requested():
     return enabled and not os.path.exists(_repair_marker_path())
 
 
-def _rebuild_existing_sheet_from_database(service):
-    """Rebuild the current sheet rows from authoritative local order records.
-
-    This is intentionally explicit and one-shot. It fixes the case where a user
-    manually changed the header row but the old row values stayed in their old
-    columns. Supplier-owned Order Status and Weight values are preserved by
-    order number before the sheet is rewritten.
-    """
-    tab = _quoted_tab()
-    result = service.spreadsheets().values().get(
-        spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A2:V",
-    ).execute()
-    old_rows = result.get("values", [])
-
-    supplier_values_by_order = {}
-    order_numbers = []
+def _repair_current_sheet_from_database(service):
+    """One-shot repair of a manually shifted sheet; preserve supplier fields by order number."""
+    old_rows = _read_sheet_rows(service, "W")
+    supplier_by_number = {}
+    numbers = []
     for row in old_rows:
-        row = list(row or [])
-        row += [""] * max(0, 22 - len(row))
-        order_number = str(row[0] or "").strip()
-        if not order_number:
-            continue
-        order_numbers.append(order_number)
-        supplier_values_by_order[order_number] = {
-            "status": str(row[19] or "").strip(),
-            "weight": str(row[20] or "").strip(),
-            "tracking": str(row[21] or "").strip(),
-        }
-
-    unique_order_numbers = list(dict.fromkeys(order_numbers))
-    orders = (
-        Order.query.filter(Order.order_number.in_(unique_order_numbers))
-        .order_by(Order.created_at.asc())
-        .all()
-        if unique_order_numbers else []
-    )
-    orders_by_number = {str(order.order_number): order for order in orders}
-
-    missing = [number for number in unique_order_numbers if number not in orders_by_number]
+        padded = list(row or []) + [""] * max(0, 23 - len(row or []))
+        number = str(padded[0] or "").strip()
+        if number:
+            numbers.append(number)
+            supplier_by_number[number] = (padded[20], padded[21], padded[22])
+    unique = list(dict.fromkeys(numbers))
+    orders = Order.query.filter(Order.order_number.in_(unique)).all() if unique else []
+    by_number = {str(order.order_number): order for order in orders}
+    missing = [number for number in unique if number not in by_number]
     if missing:
-        # Do not clear the sheet if even one existing order cannot be recovered.
-        raise RuntimeError(
-            "Google Sheets repair stopped safely. These order numbers were not "
-            "found in the shop database: " + ", ".join(missing[:20])
-        )
-
-    rebuilt_rows = []
-    formula_updates = []
-    for row_number, order_number in enumerate(unique_order_numbers, start=2):
-        order = orders_by_number[order_number]
+        raise RuntimeError("Repair stopped safely; missing local orders: " + ", ".join(missing[:20]))
+    rows = []
+    for number in unique:
+        order = by_number[number]
         values = _order_values(order)
-        supplier = supplier_values_by_order.get(order_number, {})
-        supplier_status = supplier.get("status", "")
-        supplier_weight = supplier.get("weight", "")
-
-        # Preserve any value already entered by the supplier. If empty, use the
-        # translated shop order status as the initial value.
-        values[19] = _translate_order_status(supplier_status) if supplier_status else _translate_order_status(order.status)
-        values[20] = supplier_weight
-        values[21] = supplier.get("tracking", "")
-
-        formula = _products_formula(order)
-        if formula:
-            values[10] = ""
-            formula_updates.append({
-                "range": f"{tab}!K{row_number}",
-                "values": [[formula]],
-            })
-        rebuilt_rows.append(values)
-
-    # Clear values only. Cell formatting, widths, filters and frozen rows remain.
-    service.spreadsheets().values().clear(
-        spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A2:V",
-    ).execute()
+        status, weight, tracking = supplier_by_number[number]
+        values[20] = _translate_order_status(status) if str(status or "").strip() else _translate_order_status(order.status)
+        values[21], values[22] = weight, tracking
+        rows.append((order, values))
+    tab = _quoted_tab()
+    service.spreadsheets().values().clear(spreadsheetId=_spreadsheet_id(), range=f"{tab}!A2:W").execute()
     service.spreadsheets().values().update(
-        spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A1:V1",
-        valueInputOption="RAW",
+        spreadsheetId=_spreadsheet_id(), range=f"{tab}!A1:W1", valueInputOption="RAW",
         body={"values": [HEADERS]},
     ).execute()
-
-    if rebuilt_rows:
+    if rows:
         service.spreadsheets().values().update(
-            spreadsheetId=_spreadsheet_id(),
-            range=f"{tab}!A2:V{len(rebuilt_rows) + 1}",
-            valueInputOption="RAW",
-            body={"values": rebuilt_rows},
+            spreadsheetId=_spreadsheet_id(), range=f"{tab}!A2:W{len(rows)+1}",
+            valueInputOption="RAW", body={"values": [v for _, v in rows]},
         ).execute()
-    if formula_updates:
-        service.spreadsheets().values().batchUpdate(
-            spreadsheetId=_spreadsheet_id(),
-            body={"valueInputOption": "USER_ENTERED", "data": formula_updates},
-        ).execute()
-
-    marker = _repair_marker_path()
-    with open(marker, "w", encoding="utf-8") as marker_file:
-        marker_file.write(datetime.utcnow().isoformat() + "Z")
-
-    current_app.logger.warning(
-        "Google Sheets layout repair completed. Rebuilt %s rows from the shop database.",
-        len(rebuilt_rows),
-    )
-    return len(rebuilt_rows)
-
-
-def _ensure_headers(service):
-    tab = _quoted_tab()
-    result = service.spreadsheets().values().get(
-        spreadsheetId=_spreadsheet_id(),
-        range=f"{tab}!A1:V1",
-    ).execute()
-    existing = result.get("values", [])
-
-    if not existing or not any(str(value).strip() for value in existing[0]):
-        service.spreadsheets().values().update(
-            spreadsheetId=_spreadsheet_id(),
-            range=f"{tab}!A1:V1",
-            valueInputOption="RAW",
-            body={"values": [HEADERS]},
-        ).execute()
-        return
-
-    actual = [str(value).strip() for value in existing[0]]
-    if actual[:len(HEADERS)] == HEADERS:
-        return
-    if actual[:len(PREVIOUS_HEADERS)] == PREVIOUS_HEADERS:
-        _migrate_previous_sheet(service)
-        return
-    if actual[:len(LEGACY_HEADERS)] == LEGACY_HEADERS:
-        _migrate_legacy_sheet(service)
-        return
-
-    raise RuntimeError(
-        "The first row of the supplier sheet does not match the supported "
-        "legacy or new English headers. Expected: " + " | ".join(HEADERS)
-    )
+        for row_number, (order, _) in enumerate(rows, start=2):
+            _write_rich_product_links(service, row_number, order)
+            _write_product_picture(service, row_number, order)
+    with open(_repair_marker_path(), "w", encoding="utf-8") as marker:
+        marker.write(datetime.utcnow().isoformat() + "Z")
+    _apply_sheet_design(service)
+    current_app.logger.warning("Google Sheets layout repair completed: %s rows rebuilt.", len(rows))
+    return len(rows)
 
 
 @contextmanager
 def _process_lock():
-    """Prevent duplicate scheduler runs across Gunicorn workers on Render."""
     lock_path = os.path.join(current_app.instance_path, "google_sheets_sync.lock")
     os.makedirs(os.path.dirname(lock_path), exist_ok=True)
     handle = open(lock_path, "a+")
@@ -649,24 +553,16 @@ def _process_lock():
 
 
 def sync_paid_orders_to_google_sheets(limit=50):
-    """Export paid orders that have not yet synced. Safe to run repeatedly."""
     if _get_setting("GOOGLE_SHEETS_ENABLED", "1").lower() in {"0", "false", "no", "off"}:
         return {"ok": True, "sent": 0, "message": "Google Sheets sync disabled"}
-
     with _process_lock() as acquired:
         if not acquired:
             return {"ok": True, "sent": 0, "message": "Another sync process is running"}
-
         try:
             service = _build_service()
             if _repair_requested():
-                rebuilt_count = _rebuild_existing_sheet_from_database(service)
-                return {
-                    "ok": True,
-                    "sent": rebuilt_count,
-                    "checked": rebuilt_count,
-                    "message": f"Google Sheets layout repaired from database: {rebuilt_count} rows",
-                }
+                count = _repair_current_sheet_from_database(service)
+                return {"ok": True, "sent": count, "checked": count, "message": f"Layout repaired: {count} rows"}
             _ensure_headers(service)
         except Exception as exc:
             current_app.logger.exception("Google Sheets connection/header check failed")
@@ -677,19 +573,9 @@ def sync_paid_orders_to_google_sheets(limit=50):
             Order.status == "Zaplaceno",
             Order.paid_at.isnot(None),
         )
-        pending_filter = or_(
-            Order.google_sheets_sync_status.is_(None),
-            Order.google_sheets_sync_status != "sent",
-        )
-        orders = (
-            Order.query.filter(paid_filter, pending_filter)
-            .order_by(Order.created_at.asc())
-            .limit(limit)
-            .all()
-        )
-
-        sent = 0
-        errors = []
+        pending_filter = or_(Order.google_sheets_sync_status.is_(None), Order.google_sheets_sync_status != "sent")
+        orders = Order.query.filter(paid_filter, pending_filter).order_by(Order.created_at.asc()).limit(limit).all()
+        sent, errors = 0, []
         for order in orders:
             try:
                 row_number = _write_order(service, order)
@@ -707,14 +593,6 @@ def sync_paid_orders_to_google_sheets(limit=50):
                     failed_order.google_sheets_sync_status = "error"
                     failed_order.google_sheets_sync_message = str(exc)[:1000]
                     db.session.commit()
-                current_app.logger.exception(
-                    "Google Sheets export failed for order %s", order.order_number
-                )
+                current_app.logger.exception("Google Sheets export failed for order %s", order.order_number)
                 errors.append({"order": order.order_number, "error": str(exc)})
-
-        return {
-            "ok": not errors,
-            "sent": sent,
-            "checked": len(orders),
-            "errors": errors,
-        }
+        return {"ok": not errors, "sent": sent, "checked": len(orders), "errors": errors}
