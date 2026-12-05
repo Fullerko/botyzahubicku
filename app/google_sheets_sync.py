@@ -558,6 +558,67 @@ def _process_lock():
         handle.close()
 
 
+
+
+def sync_order_to_google_sheets(order_number):
+    """Export one exact paid order immediately, without relying on the batch query."""
+    number = str(order_number or "").strip()
+    if not number:
+        return {"ok": False, "sent": 0, "message": "Missing order number"}
+
+    if _get_setting("GOOGLE_SHEETS_ENABLED", "1").lower() in {"0", "false", "no", "off"}:
+        return {"ok": False, "sent": 0, "message": "Google Sheets sync disabled"}
+
+    with _process_lock() as acquired:
+        if not acquired:
+            return {"ok": False, "sent": 0, "message": "Another Google Sheets sync is running"}
+
+        try:
+            order = Order.query.filter_by(order_number=number).first()
+            if order is None:
+                return {"ok": False, "sent": 0, "message": f"Order {number} not found"}
+
+            paid = (
+                str(order.payment_status or "").strip().casefold() in {"paid", "zaplaceno"}
+                or str(order.status or "").strip().casefold() in {"paid", "zaplaceno"}
+                or order.paid_at is not None
+            )
+            if not paid:
+                return {
+                    "ok": False, "sent": 0,
+                    "message": f"Order {number} is not marked paid "
+                               f"(payment_status={order.payment_status!r}, status={order.status!r})"
+                }
+
+            service = _build_service()
+            _ensure_headers(service)
+            row_number = _write_order(service, order)
+            if not row_number:
+                raise RuntimeError("Google Sheets did not return a row number")
+
+            order.google_sheets_sync_status = "sent"
+            order.google_sheets_synced_at = datetime.utcnow()
+            order.google_sheets_sync_message = "Synced to Google Sheets"
+            order.google_sheets_row = row_number
+            db.session.commit()
+
+            current_app.logger.info(
+                "GOOGLE_SHEETS_ORDER_EXPORTED order=%s row=%s", number, row_number
+            )
+            return {"ok": True, "sent": 1, "row": row_number, "order": number}
+        except Exception as exc:
+            db.session.rollback()
+            current_app.logger.exception("GOOGLE_SHEETS_ORDER_EXPORT_FAILED order=%s", number)
+            try:
+                failed = Order.query.filter_by(order_number=number).first()
+                if failed:
+                    failed.google_sheets_sync_status = "error"
+                    failed.google_sheets_sync_message = str(exc)[:1000]
+                    db.session.commit()
+            except Exception:
+                db.session.rollback()
+            return {"ok": False, "sent": 0, "order": number, "message": str(exc)}
+
 def sync_paid_orders_to_google_sheets(limit=50):
     if _get_setting("GOOGLE_SHEETS_ENABLED", "1").lower() in {"0", "false", "no", "off"}:
         return {"ok": True, "sent": 0, "message": "Google Sheets sync disabled"}
