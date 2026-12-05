@@ -13,7 +13,7 @@ from datetime import datetime
 from urllib.parse import quote, urlparse
 
 from flask import current_app
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 
 from . import db
 from .color_translation import translate_color
@@ -156,17 +156,13 @@ def _product_urls(order):
 
 
 def _product_link_text_and_runs(order):
-    """Write only clickable 1688 labels; never expose product names in Products."""
-    urls = _product_urls(order)
-    if not urls:
-        return "", []
-
-    label = "1688"
-    lines = []
+    """Create one separately clickable rich-text link per ordered product."""
+    labels = []
     runs = []
     offset = 0
-    for url in urls:
-        lines.append(label)
+    for index, url in enumerate(_product_urls(order), start=1):
+        label = "1688"
+        labels.append(label)
         runs.append({
             "startIndex": offset,
             "format": {
@@ -176,7 +172,7 @@ def _product_link_text_and_runs(order):
             },
         })
         offset += len(label) + 1
-    return "\n".join(lines), runs
+    return "\n".join(labels), runs
 
 
 def _public_product_image_url(order):
@@ -226,7 +222,7 @@ def _order_values(order):
         round(float(order.shipping_price or 0), 2),
         round(float(order.total_price or 0), 2),
         _translate_payment_status(order.payment_status),
-        _translate_order_status(order.status), "", "",
+        "New", "", "",
     ]
 
 
@@ -242,7 +238,7 @@ def _find_existing_row(service, order_number):
 
 def _write_rich_product_links(service, row_number, order):
     text, runs = _product_link_text_and_runs(order)
-    cell = {"userEnteredValue": {"stringValue": text or "Product details unavailable"}}
+    cell = {"userEnteredValue": {"stringValue": text}}
     if runs:
         cell["textFormatRuns"] = runs
     service.spreadsheets().batchUpdate(
@@ -265,7 +261,9 @@ def _write_rich_product_links(service, row_number, order):
 
 def _write_product_picture(service, row_number, order):
     url = _public_product_image_url(order)
-    formula = f'=IMAGE("{url}";4;84;84)' if url else ""
+    # Keep the formula locale-neutral and let Sheets fit the image to the cell.
+    escaped_url = url.replace('"', '%22')
+    formula = f'=IMAGE("{escaped_url}")' if url else ""
     service.spreadsheets().values().update(
         spreadsheetId=_spreadsheet_id(),
         range=f"{_quoted_tab()}!O{row_number}",
@@ -309,6 +307,8 @@ def _write_order(service, order):
     if row_number:
         _write_rich_product_links(service, row_number, order)
         _write_product_picture(service, row_number, order)
+    if not row_number:
+        raise RuntimeError(f"Google Sheets did not return a row number for order {order.order_number}.")
     return row_number
 
 
@@ -574,23 +574,47 @@ def sync_paid_orders_to_google_sheets(limit=50):
             current_app.logger.exception("Google Sheets connection/header check failed")
             return {"ok": False, "sent": 0, "message": str(exc)}
 
+        # Payment providers/admin actions have historically stored different
+        # casing and Czech/English values. Normalize them in SQL so a paid order
+        # is not silently skipped because it contains "Paid" or "ZAPLACENO".
         paid_filter = or_(
-            Order.payment_status == "paid",
-            Order.status == "Zaplaceno",
+            func.lower(func.trim(Order.payment_status)).in_(("paid", "zaplaceno")),
+            func.lower(func.trim(Order.status)).in_(("paid", "zaplaceno")),
             Order.paid_at.isnot(None),
         )
-        pending_filter = or_(Order.google_sheets_sync_status.is_(None), Order.google_sheets_sync_status != "sent")
-        orders = Order.query.filter(paid_filter, pending_filter).order_by(Order.created_at.asc()).limit(limit).all()
-        sent, errors = 0, []
+        orders = Order.query.filter(paid_filter).order_by(Order.created_at.desc()).limit(limit).all()
+        # Read the sheet's order numbers once. This also repairs orders that an
+        # older buggy version marked as sent although no row was actually added.
+        sheet_values = service.spreadsheets().values().get(
+            spreadsheetId=_spreadsheet_id(), range=f"{_quoted_tab()}!A2:A"
+        ).execute().get("values", [])
+        sheet_order_numbers = {str(row[0]).strip() for row in sheet_values if row and str(row[0]).strip()}
+        sent, skipped, errors = 0, 0, []
         for order in orders:
             try:
+                number = str(order.order_number or "").strip()
+                already_in_sheet = number in sheet_order_numbers
+                sync_state = str(order.google_sheets_sync_status or "").strip().lower()
+                if already_in_sheet and sync_state == "sent":
+                    # Refresh product links and the image for existing rows too.
+                    row_number = _find_existing_row(service, number)
+                    if row_number:
+                        _write_rich_product_links(service, row_number, order)
+                        _write_product_picture(service, row_number, order)
+                        order.google_sheets_row = row_number
+                        order.google_sheets_synced_at = datetime.utcnow()
+                        db.session.commit()
+                    skipped += 1
+                    continue
                 row_number = _write_order(service, order)
+                if not row_number:
+                    raise RuntimeError("Google Sheets append/update did not return a valid row number")
                 order.google_sheets_sync_status = "sent"
                 order.google_sheets_synced_at = datetime.utcnow()
                 order.google_sheets_sync_message = "Synced to Google Sheets"
-                if row_number:
-                    order.google_sheets_row = row_number
+                order.google_sheets_row = row_number
                 db.session.commit()
+                sheet_order_numbers.add(number)
                 sent += 1
             except Exception as exc:
                 db.session.rollback()
@@ -601,4 +625,4 @@ def sync_paid_orders_to_google_sheets(limit=50):
                     db.session.commit()
                 current_app.logger.exception("Google Sheets export failed for order %s", order.order_number)
                 errors.append({"order": order.order_number, "error": str(exc)})
-        return {"ok": not errors, "sent": sent, "checked": len(orders), "errors": errors}
+        return {"ok": not errors, "sent": sent, "skipped": skipped, "checked": len(orders), "errors": errors}
