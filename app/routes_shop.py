@@ -424,26 +424,18 @@ def _mark_paid_authorized():
     return True, '', 200
 
 
-def _sync_paid_order_to_google_sheets_now(order_number):
-    """Best-effort immediate export after a payment callback; hourly job remains fallback."""
+def _queue_paid_order_for_google_sheets(order):
+    """Mark a paid order for the background Sheets worker without API calls."""
     try:
-        from .google_sheets_sync import sync_order_to_google_sheets
-        result = sync_order_to_google_sheets(order_number)
-        current_app.logger.info(
-            "Immediate Google Sheets sync after payment for %s: %s",
-            order_number,
-            result,
-        )
-        if not result.get("ok"):
-            current_app.logger.error(
-                "Immediate Google Sheets sync failed for %s: %s",
-                order_number,
-                result,
-            )
+        state = str(getattr(order, "google_sheets_sync_status", "") or "").strip().lower()
+        if state not in {"sent", "synced"}:
+            order.google_sheets_sync_status = "pending"
+            order.google_sheets_sync_message = "Waiting for background Google Sheets sync"
+            db.session.commit()
     except Exception:
+        db.session.rollback()
         current_app.logger.exception(
-            "Immediate Google Sheets sync crashed after payment for %s",
-            order_number,
+            "Could not queue Google Sheets export for order %s", order.order_number
         )
 
 
@@ -474,10 +466,10 @@ def mark_paid_api():
         }), 404
 
     if order.payment_status == "paid":
-        _sync_paid_order_to_google_sheets_now(order.order_number)
+        _queue_paid_order_for_google_sheets(order)
         return jsonify({
             "ok": True,
-            "reason": "already paid; Google Sheets sync checked",
+            "reason": "already paid; Google Sheets export queued",
             "order_id": order.id
         }), 200
 
@@ -492,9 +484,8 @@ def mark_paid_api():
 
     db.session.commit()
 
-    # Export immediately after the payment is committed. The hourly scheduler
-    # remains a retry/fallback if Google Sheets is temporarily unavailable.
-    _sync_paid_order_to_google_sheets_now(order.order_number)
+    # Queue the export in the database. The payment request never calls Google APIs.
+    _queue_paid_order_for_google_sheets(order)
 
     # Sumool odesílání je záměrně odpojené; objednávky se po platbě posílají jen do WooCommerce.
 

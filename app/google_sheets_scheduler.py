@@ -45,15 +45,15 @@ def start_google_sheets_scheduler(app):
     scheduler.add_job(
         job,
         trigger="interval",
-        minutes=10,
+        minutes=15,
         id="google_sheets_paid_order_sync",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
-        next_run_time=datetime.now() + timedelta(minutes=10),
+        next_run_time=datetime.now() + timedelta(minutes=15),
     )
     scheduler.start()
     _scheduler = scheduler
     atexit.register(lambda: scheduler.shutdown(wait=False) if scheduler.running else None)
-    app.logger.info("Google Sheets sync scheduler started: first run in 10 minutes, then every 10 minutes; max 1 order per run.")
+    app.logger.info("Google Sheets sync scheduler started: first run in 15 minutes, then every 15 minutes; max 1 order per run.")
     return scheduler
