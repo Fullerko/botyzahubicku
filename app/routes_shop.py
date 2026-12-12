@@ -595,7 +595,10 @@ def order_status(order_number):
     )
 
     return {
-        "paid": is_paid
+        "paid": is_paid,
+        "order_number": order.order_number,
+        "value": float(order.total_price or 0),
+        "currency": "CZK"
     }
 
 @shop_bp.route('/blog')

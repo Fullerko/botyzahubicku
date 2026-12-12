@@ -45,35 +45,67 @@
 document.addEventListener("DOMContentLoaded", function () {
   const btn = document.getElementById("checkPaymentBtn");
   const messageBox = document.getElementById("paymentStatusMessage");
-
   if (!btn || !messageBox) return;
 
-  btn.addEventListener("click", async function () {
-    const orderNumber = btn.dataset.orderNumber;
+  const orderNumber = btn.dataset.orderNumber;
+  const purchaseStorageKey = "bzh_google_purchase_" + orderNumber;
+  let checking = false;
+  let pollTimer = null;
 
-    btn.disabled = true;
-    btn.innerText = "Kontroluji platbu...";
-    messageBox.innerText = "";
+  function sendPurchaseOnce(data) {
+    if (localStorage.getItem(purchaseStorageKey) === "sent") return;
+    if (typeof window.dataLayer === "undefined") window.dataLayer = [];
+    window.dataLayer.push({
+      event: "purchase",
+      ecommerce: {
+        transaction_id: orderNumber,
+        value: Number(data.value || 0),
+        currency: "CZK"
+      }
+    });
+    localStorage.setItem(purchaseStorageKey, "sent");
+  }
 
+  async function checkPayment(showButtonState) {
+    if (checking) return;
+    checking = true;
+    if (showButtonState) {
+      btn.disabled = true;
+      btn.innerText = "Kontroluji platbu...";
+    }
     try {
-      const response = await fetch(`/api/order-status/${encodeURIComponent(orderNumber)}`);
+      const response = await fetch(`/api/order-status/${encodeURIComponent(orderNumber)}`, {
+        cache: "no-store"
+      });
       const data = await response.json();
-
-      if (data.paid === true) {
+      if (response.ok && data.paid === true) {
         messageBox.className = "mt-3 fw-semibold text-success";
-        messageBox.innerText = "Děkujeme za Vaši objednávku, podrobnosti jsme Vám zaslali emailem.";
-      } else {
+        messageBox.innerText = "Děkujeme za Vaši objednávku, platba byla přijata.";
+        sendPurchaseOnce(data);
+        if (pollTimer) clearInterval(pollTimer);
+      } else if (showButtonState) {
         messageBox.className = "mt-3 fw-semibold text-warning";
-        messageBox.innerText = "Platba neexistuje, nebo stále nedorazila, vyčkejte prosím 30 vteřin a zkuste zkontrolovat stav znovu.";
+        messageBox.innerText = "Platba zatím nedorazila. Zkuste to prosím později.";
       }
     } catch (error) {
-      messageBox.className = "mt-3 fw-semibold text-danger";
-      messageBox.innerText = "Nepodařilo se ověřit stav platby. Zkuste to prosím znovu.";
+      if (showButtonState) {
+        messageBox.className = "mt-3 fw-semibold text-danger";
+        messageBox.innerText = "Nepodařilo se ověřit stav platby. Zkuste to prosím znovu.";
+      }
+    } finally {
+      checking = false;
+      if (showButtonState) {
+        btn.disabled = false;
+        btn.innerText = "Zkontrolovat stav platby";
+      }
     }
+  }
 
-    btn.disabled = false;
-    btn.innerText = "Zkontrolovat stav platby";
-  });
+  btn.addEventListener("click", function () { checkPayment(true); });
+
+  // Automatic check while the customer keeps the order page open.
+  checkPayment(false);
+  pollTimer = setInterval(function () { checkPayment(false); }, 30000);
 });
 </script>
 {% endblock %}
