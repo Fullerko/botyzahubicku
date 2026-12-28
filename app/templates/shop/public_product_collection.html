@@ -47,6 +47,7 @@
 
     <div class="col-lg-9">
       <div class="row g-4">
+        {% if listing_type != 'stock' %}
         {% for product in products %}
           {% set reserve = reservation_data['product'].get(product.id|string) %}
           <div class="col-md-6 col-xl-3">
@@ -115,7 +116,35 @@
             </div>
           </div>
         {% endfor %}
+        {% endif %}
 
+        {% if listing_type == 'stock' %}
+        {% for group in store_groups %}
+          {% set product = group.product %}
+          <div class="col-md-6 col-xl-4">
+            <div class="product-card h-100 d-flex flex-column">
+              <a href="{{ url_for('shop.product_detail', slug=product.slug) }}" class="text-decoration-none text-dark">
+                <div class="product-image-wrap"><img class="product-image" src="{{ image_url(product.image) }}" alt="{{ product.image_alt or product.name }}" loading="lazy"></div>
+              </a>
+              <div class="p-3 d-flex flex-column flex-grow-1">
+                <div class="text-secondary small mb-1">{{ product.brand or 'BotyZaHubičku' }}</div>
+                <h2 class="h5 product-title">{{ product.name }}</h2>
+                {% if product.short_description %}<p class="text-secondary small">{{ product.short_description }}</p>{% endif %}
+                <div class="mt-auto">
+                  <div class="mb-3"><strong class="fs-5">{{ '{:,.0f}'.format(product.price or 0).replace(',', ' ') }} Kč</strong></div>
+                  <form method="post" action="{{ url_for('shop.store_stock_add_to_cart', item_id=group.items[0].id) }}" class="stock-buy-form" data-action-template="{{ url_for('shop.store_stock_add_to_cart', item_id=0) }}">
+                    <label class="form-label fw-semibold">Vyberte velikost</label>
+                    <select class="form-select mb-3 stock-size-select" name="stock_item_id" required>
+                      {% for stock_item in group.items %}<option value="{{ stock_item.id }}" data-action="{{ url_for('shop.store_stock_add_to_cart', item_id=stock_item.id) }}">Velikost {{ stock_item.size }} · skladem {{ stock_item.available_quantity }} ks</option>{% endfor %}
+                    </select>
+                    <div class="d-flex gap-2"><input class="form-control" type="number" name="quantity" min="1" max="20" value="1" style="max-width:90px"><button class="btn btn-dark rounded-pill flex-fill">Koupit</button></div>
+                  </form>
+                </div>
+              </div>
+            </div>
+          </div>
+        {% endfor %}
+        {% else %}
         {% for item in store_items %}
           {% set reserve = reservation_data['store'].get(item.id|string) %}
           <div class="col-md-6 col-xl-3">
@@ -151,8 +180,9 @@
             </div>
           </div>
         {% endfor %}
+        {% endif %}
 
-        {% if not products and not manual_items and not store_items %}
+        {% if (listing_type == 'stock' and not store_groups) or (listing_type != 'stock' and not products and not manual_items and not store_items) %}
           <div class="col-12"><div class="info-card text-center py-5">Žádné produkty teď nejsou k zobrazení.</div></div>
         {% endif %}
       </div>
@@ -160,6 +190,7 @@
   </div>
 </section>
 
+{% if listing_type != 'stock' %}
 <div class="modal fade" id="reserveModal" tabindex="-1" aria-labelledby="reserveModalLabel" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content rounded-4 border-0 shadow-lg">
@@ -244,5 +275,13 @@
       fillSelect(colorSelect, readOptions(button.getAttribute('data-reserve-colors')));
     });
   })();
+</script>
+{% endif %}
+<script>
+ document.querySelectorAll('.stock-buy-form').forEach(function(form){
+   var select=form.querySelector('.stock-size-select');
+   function update(){ if(select && select.selectedOptions.length){ form.action=select.selectedOptions[0].dataset.action; } }
+   if(select){ select.addEventListener('change',update); update(); }
+ });
 </script>
 {% endblock %}
