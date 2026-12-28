@@ -238,41 +238,53 @@ def store_stock_admin():
     if request.method == 'POST':
         mode = request.form.get('mode', 'existing')
         quantity = max(0, _int_form('stock', 1))
+        price = _float_form('price', 0)
+        note = (request.form.get('note') or '').strip()
+
         if mode == 'existing_product':
             product_id = request.form.get('product_id', type=int)
             product = Product.query.filter_by(id=product_id, active=True).first()
             if not product:
                 flash('Vyber platný produkt.', 'warning')
-                return redirect(url_for('admin.store_stock_admin'))
+                return redirect(url_for('admin.store_stock_admin', q=search_query))
             sizes = ProductSize.query.filter_by(product_id=product.id).order_by(ProductSize.size.asc()).all()
             if not sizes:
                 flash('Tento produkt nemá v katalogu založené žádné velikosti.', 'warning')
-                return redirect(url_for('admin.store_stock_admin'))
-            price = _float_form('price', product.price or 0) or product.price or 0
-            note = (request.form.get('note') or '').strip()
-            created = 0
+                return redirect(url_for('admin.store_stock_admin', q=search_query))
+
+            store_price = price if price > 0 else (product.price or 0)
+            processed = 0
             for size_row in sizes:
+                raw_qty = request.form.get(f'stock_{size_row.id}')
+                try:
+                    size_quantity = max(0, int(raw_qty)) if raw_qty not in (None, '') else quantity
+                except (TypeError, ValueError):
+                    size_quantity = quantity
                 item = StoreStockItem.query.filter_by(product_id=product.id, name=product.name, size=size_row.size).first()
                 if not item:
-                    item = StoreStockItem(product_id=product.id, name=product.name, brand=product.brand or '', size=size_row.size,
-                                          price=price, image=product.image or '', stock=0, active=True)
+                    item = StoreStockItem(
+                        product_id=product.id, name=product.name, brand=product.brand or '',
+                        size=size_row.size, price=store_price, image=product.image or '',
+                        stock=0, active=True,
+                    )
                     db.session.add(item)
-                    created += 1
-                item.stock = max(0, int(item.stock or 0) + max(0, _int_form(f'stock_{size_row.id}', quantity)))
-                item.price = price
-                item.brand = product.brand or ''
+                item.stock = max(0, int(item.stock or 0) + size_quantity)
+                item.price = store_price
+                item.brand = product.brand or item.brand or ''
                 item.image = product.image or item.image or ''
                 item.note = note or item.note or ''
                 item.active = True
+                processed += 1
             db.session.commit()
-            flash(f'{product.name}: zpracováno {len(sizes)} velikostí. Výchozí přírůstek {quantity} ks na velikost.', 'success')
+            flash(f'{product.name}: zpracováno {processed} velikostí a doplněny zadané počty kusů.', 'success')
             return redirect(url_for('admin.store_stock_admin', q=search_query))
-        price = _float_form('price', 0)
-        note = (request.form.get('note') or '').strip()
 
         if mode == 'existing':
             product_size_id = request.form.get('product_size_id')
-            size_row = ProductSize.query.get(int(product_size_id)) if product_size_id else None
+            try:
+                size_row = ProductSize.query.get(int(product_size_id)) if product_size_id else None
+            except (TypeError, ValueError):
+                size_row = None
             if not size_row or not size_row.product:
                 flash('Vyber produkt a velikost ze stávající nabídky.', 'warning')
                 return redirect(url_for('admin.store_stock_admin'))
@@ -280,18 +292,10 @@ def store_stock_admin():
             product = size_row.product
             item = StoreStockItem.query.filter_by(product_id=product.id, name=product.name, size=size_row.size).first()
             if not item:
-                item = StoreStockItem(
-                    product_id=product.id,
-                    name=product.name,
-                    brand=product.brand or '',
-                    size=size_row.size,
-                    price=price or product.price or 0,
-                    image=product.image or '',
-                    stock=0,
-                    active=True,
-                )
+                item = StoreStockItem(product_id=product.id, name=product.name, brand=product.brand or '',
+                                      size=size_row.size, price=price or product.price or 0,
+                                      image=product.image or '', stock=0, active=True)
                 db.session.add(item)
-
             item.stock = max(0, int(item.stock or 0) + quantity)
             item.price = price or item.price or product.price or 0
             item.brand = product.brand or item.brand or ''
@@ -307,22 +311,12 @@ def store_stock_admin():
         size = (request.form.get('size') or '').strip()
         image_url = (request.form.get('image_url') or '').strip()
         uploaded_image = save_image(request.files.get('image'))
-
         if not name or not size:
             flash('U nového produktu vyplň název a velikost.', 'warning')
             return redirect(url_for('admin.store_stock_admin'))
-
-        item = StoreStockItem(
-            product_id=None,
-            name=name,
-            brand=brand,
-            size=size,
-            price=price,
-            image=uploaded_image or image_url or 'default-product.svg',
-            note=note,
-            stock=quantity,
-            active=True,
-        )
+        item = StoreStockItem(product_id=None, name=name, brand=brand, size=size, price=price,
+                              image=uploaded_image or image_url or 'default-product.svg', note=note,
+                              stock=quantity, active=True)
         db.session.add(item)
         db.session.commit()
         flash(f'Nový skladový produkt byl přidán: {item.display_name}, vel. {item.size}.', 'success')
@@ -331,15 +325,9 @@ def store_stock_admin():
     items = StoreStockItem.query.order_by(StoreStockItem.active.desc(), StoreStockItem.created_at.desc()).all()
     reservations = StoreReservation.query.order_by(StoreReservation.created_at.desc()).limit(80).all()
     public_url = url_for('shop.store_stock', _external=True)
-    return render_template(
-        'admin/store_stock.html',
-        products=products,
-        search_query=search_query,
-        product_sizes=product_sizes,
-        items=items,
-        reservations=reservations,
-        public_url=public_url,
-    )
+    return render_template('admin/store_stock.html', products=products, search_query=search_query,
+                           product_sizes=product_sizes, items=items, reservations=reservations,
+                           public_url=public_url)
 
 
 @admin_bp.route('/sklad/<int:item_id>/update', methods=['POST'])

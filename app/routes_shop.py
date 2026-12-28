@@ -793,7 +793,7 @@ def _public_product_collection(listing_type):
 
     title = 'Sklad' if is_stock else 'Objednáno'
     subtitle = (
-        'Produkty, které už jsou dostupné na naší prodejně, zarezervujte si je ještě dnes'
+        'Vyberte si velikost a objednejte boty, které máme aktuálně skladem.'
         if is_stock
         else 'Produkty, které jsou objednané a brzy dorazí do skladu, zarezervujte si je ještě dnes'
     )
@@ -846,21 +846,27 @@ def store_stock():
 
 @shop_bp.route('/sklad/koupit/<int:item_id>', methods=['POST'])
 def store_stock_add_to_cart(item_id):
+    """Přidá konkrétní velikost ze skladu prodejny do běžného košíku."""
     stock_item = StoreStockItem.query.filter_by(id=item_id, active=True).first_or_404()
     if not stock_item.product or not stock_item.product.active:
-        flash('Tuto položku nelze objednat přes e-shop.', 'warning')
+        flash('Tuto skladovou položku nelze objednat přes e-shop. Kontaktujte nás prosím.', 'warning')
         return redirect(url_for('shop.store_stock'))
-    quantity = max(1, min(20, int(request.form.get('quantity', 1) or 1)))
-    if stock_item.available_quantity < quantity:
-        flash('Požadovaný počet kusů už není skladem.', 'warning')
-        return redirect(url_for('shop.store_stock'))
+
+    try:
+        quantity = int(request.form.get('quantity', 1) or 1)
+    except (TypeError, ValueError):
+        quantity = 1
+    quantity = max(1, min(20, quantity))
+
     cart = get_cart()
     key = f'storestock:{stock_item.id}'
+    already_in_cart = int((cart.get(key) or {}).get('quantity', 0) or 0)
+    if stock_item.available_quantity < already_in_cart + quantity:
+        flash(f'Ve velikosti {stock_item.size} už není požadovaný počet kusů skladem.', 'warning')
+        return redirect(url_for('shop.store_stock'))
+
     if key in cart:
-        if stock_item.available_quantity < cart[key]['quantity'] + quantity:
-            flash('V košíku už máte maximální dostupné množství této velikosti.', 'warning')
-            return redirect(url_for('shop.store_stock'))
-        cart[key]['quantity'] += quantity
+        cart[key]['quantity'] = already_in_cart + quantity
     else:
         cart[key] = {
             'product_id': stock_item.product_id,
@@ -1263,9 +1269,24 @@ def cart_lead_api():
 @shop_bp.route('/cart/update', methods=['POST'])
 def cart_update():
     key = request.form.get('key')
-    quantity = max(1, int(request.form.get('quantity', 1)))
+    try:
+        quantity = max(1, min(20, int(request.form.get('quantity', 1) or 1)))
+    except (TypeError, ValueError):
+        quantity = 1
     cart = get_cart()
     if key in cart:
+        item = cart[key]
+        stock_item_id = item.get('store_stock_item_id')
+        if stock_item_id:
+            stock_item = StoreStockItem.query.filter_by(id=stock_item_id, active=True).first()
+            if not stock_item or stock_item.available_quantity < quantity:
+                flash('Požadovaný počet kusů už není skladem.', 'warning')
+                return redirect(url_for('shop.cart'))
+        else:
+            size_row = ProductSize.query.filter_by(product_id=item.get('product_id'), size=item.get('size')).first()
+            if not size_row or size_row.stock < quantity:
+                flash('Požadovaný počet kusů už není skladem.', 'warning')
+                return redirect(url_for('shop.cart'))
         cart[key]['quantity'] = quantity
         session.modified = True
         flash('Košík byl aktualizován.', 'success')

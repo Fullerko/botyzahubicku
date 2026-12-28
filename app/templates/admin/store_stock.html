@@ -32,14 +32,53 @@
       <div class="col-md-9"><label class="form-label">Vyhledat produkt podle názvu</label><input class="form-control" name="q" value="{{ search_query }}" placeholder="Začni psát přesný nebo část názvu produktu"></div>
       <div class="col-md-3"><button class="btn btn-outline-dark rounded-pill w-100">Vyhledat</button></div>
     </form>
-    <form method="post" class="row g-3 align-items-end">
+    <form method="post" class="row g-3 align-items-end" id="storeProductForm">
       <input type="hidden" name="mode" value="existing_product">
-      <div class="col-lg-5"><label class="form-label">Produkt</label><select class="form-select" name="product_id" required><option value="">Vyber produkt…</option>{% for product in products %}<option value="{{ product.id }}">{{ product.name }}{% if product.brand %} — {{ product.brand }}{% endif %}</option>{% endfor %}</select>{% if not products %}<small class="text-secondary">Žádný produkt neodpovídá hledání.</small>{% endif %}</div>
-      <div class="col-md-3 col-lg-2"><label class="form-label">Počet na každou velikost</label><input class="form-control" type="number" min="0" name="stock" value="1" required></div>
-      <div class="col-md-3 col-lg-2"><label class="form-label">Prodejní cena (Kč)</label><input class="form-control" type="number" min="0" step="0.01" name="price" placeholder="Cena produktu"></div>
+      <div class="col-lg-6">
+        <label class="form-label">Produkt</label>
+        <select class="form-select" name="product_id" id="storeProductSelect" required>
+          <option value="">Vyber produkt…</option>
+          {% for product in products %}<option value="{{ product.id }}">{{ product.name }}{% if product.brand %} — {{ product.brand }}{% endif %}</option>{% endfor %}
+        </select>
+        {% if not products %}<small class="text-secondary">Žádný produkt neodpovídá hledání.</small>{% endif %}
+      </div>
+      <div class="col-md-6 col-lg-3"><label class="form-label">Prodejní cena (Kč)</label><input class="form-control" type="number" min="0" step="0.01" name="price" placeholder="Cena produktu"></div>
       <div class="col-md-6 col-lg-3"><label class="form-label">Poznámka (volitelné)</label><input class="form-control" name="note" placeholder="Interní poznámka"></div>
-      <div class="col-12"><button class="btn btn-dark rounded-pill px-4" {% if not products %}disabled{% endif %}>Přidat všechny velikosti do skladu</button></div>
+      <div class="col-12">
+        <div class="fw-semibold mb-2">Počet kusů pro jednotlivé velikosti</div>
+        <div id="storeProductSizes" class="row g-2">
+          {% for size_row in product_sizes %}
+          <div class="col-6 col-sm-4 col-md-3 col-lg-2 store-size-stock d-none" data-product-id="{{ size_row.product_id }}">
+            <label class="form-label small mb-1">Velikost {{ size_row.size }}</label>
+            <input class="form-control" type="number" min="0" max="999" name="stock_{{ size_row.id }}" value="1">
+          </div>
+          {% endfor %}
+        </div>
+        <div class="small text-secondary mt-2" id="storeProductSizeHint">Nejprve vyber produkt. Zobrazí se jeho dostupné velikosti.</div>
+      </div>
+      <div class="col-12"><button class="btn btn-dark rounded-pill px-4" {% if not products %}disabled{% endif %}>Přidat vybrané velikosti do skladu</button></div>
     </form>
+    <script>
+      (function () {
+        var select = document.getElementById('storeProductSelect');
+        var rows = document.querySelectorAll('.store-size-stock');
+        var hint = document.getElementById('storeProductSizeHint');
+        if (!select) return;
+        function updateSizes() {
+          var productId = select.value;
+          var visible = 0;
+          rows.forEach(function (row) {
+            var show = !!productId && row.dataset.productId === productId;
+            row.classList.toggle('d-none', !show);
+            if (show) visible += 1;
+          });
+          hint.textContent = !productId ? 'Nejprve vyber produkt. Zobrazí se jeho dostupné velikosti.' :
+            (visible ? 'U každé velikosti nastav počet kusů. Výchozí hodnota je 1.' : 'Tento produkt nemá založené velikosti.');
+        }
+        select.addEventListener('change', updateSizes);
+        updateSizes();
+      })();
+    </script>
   </div>
 
   <div class="section-header mb-3">
