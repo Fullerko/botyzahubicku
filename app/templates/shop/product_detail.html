@@ -241,7 +241,45 @@
     </div>
   {% endif %}
 </section>
-<section class="container pb-5"><div class="section-header mb-3"><h2>Podobné produkty</h2></div><div class="row g-4">{% for product in related %}{% include 'components/product_card.html' %}{% endfor %}</div></section>
+{% if related %}
+<section class="container pb-5">
+  <div class="section-header mb-3"><h2>Podobné produkty</h2></div>
+  <div class="row g-4">
+    {% for product in related %}
+      {% if from_stock %}
+        <div class="col-md-6 col-xl-3">
+          <div class="product-card h-100">
+            <a href="{{ url_for('shop.store_product_detail', slug=product.slug) }}" class="text-decoration-none text-dark">
+              <div class="product-image-wrap" style="position:relative;">
+                {% if product.original_price and product.original_price > product.price %}
+                  <span class="badge rounded-pill shadow-sm" style="position:absolute;top:12px;left:12px;z-index:2;background:#ffdf72;color:#4b3500;padding:8px 11px;font-size:.76rem;font-weight:800;letter-spacing:.02em;">
+                    <i class="bi bi-tag-fill me-1"></i>SLEVA {{ '{:,.0f}'.format(product.original_price - product.price).replace(',', ' ') }} Kč
+                  </span>
+                {% endif %}
+                <img class="product-image" src="{{ image_url(product.image) }}" alt="{{ product.image_alt or product.name }}" loading="lazy">
+              </div>
+              <div class="p-3">
+                <div class="text-secondary small mb-1">{{ product.brand }}</div>
+                <h3 class="h5 product-title">{{ product.name }}</h3>
+                {% if product.short_description %}<p class="text-secondary small mb-2">{{ product.short_description }}</p>{% endif %}
+                <div class="d-flex align-items-center justify-content-between mt-3">
+                  <div>
+                    <strong class="fs-5">{{ '{:,.0f}'.format(product.price).replace(',', ' ') }} Kč</strong>
+                    {% if product.original_price and product.original_price > product.price %}<div class="old-price">{{ '{:,.0f}'.format(product.original_price).replace(',', ' ') }} Kč</div>{% endif %}
+                  </div>
+                  <span class="btn btn-dark rounded-pill">Detail</span>
+                </div>
+              </div>
+            </a>
+          </div>
+        </div>
+      {% else %}
+        {% include 'components/product_card.html' %}
+      {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 
 {% if from_stock %}
 <script id="product-stock-quantity-sync">

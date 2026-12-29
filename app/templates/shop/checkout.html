@@ -13,8 +13,26 @@
           <div class="col-md-6"><label class="form-label">PSČ</label><input class="form-control" name="postal_code" value="{{ current_user.postal_code if current_user.is_authenticated else '' }}" required></div>
           <div class="col-12"><label class="form-label">Ulice a číslo</label><input class="form-control" name="street" value="{{ current_user.address if current_user.is_authenticated else '' }}" required></div>
           <div class="col-md-6"><label class="form-label">Město</label><input class="form-control" name="city" value="{{ current_user.city if current_user.is_authenticated else '' }}" required></div>
-          <div class="col-md-6"><label class="form-label">Doprava</label><input class="form-control" value="{{ shipping_method_label }}" readonly></div>
-          <div class="col-md-6"><label class="form-label">Platba</label><input class="form-control" value="QR kódem / převodem" readonly></div>
+          <div class="col-md-6"><label class="form-label">Doprava</label><input class="form-control" value="Balíkovna - na adresu" readonly></div>
+          <div class="col-12">
+            <label class="form-label fw-semibold d-block">Způsob platby</label>
+            <div class="row g-2">
+              <div class="col-md-6">
+                <label class="border rounded-4 p-3 w-100 h-100 d-flex gap-2 align-items-start" for="paymentQr">
+                  <input class="form-check-input mt-1" type="radio" name="payment_method" id="paymentQr" value="qr" checked>
+                  <span><strong>QR kód / bankovní převod</strong><small class="d-block text-secondary">Zaplatíte ze svého bankovnictví.</small></span>
+                </label>
+              </div>
+              {% if stripe_enabled %}
+              <div class="col-md-6">
+                <label class="border rounded-4 p-3 w-100 h-100 d-flex gap-2 align-items-start" for="paymentStripe">
+                  <input class="form-check-input mt-1" type="radio" name="payment_method" id="paymentStripe" value="stripe">
+                  <span><strong>Platební karta online</strong><small class="d-block text-secondary">Bezpečná platba přes Stripe.</small></span>
+                </label>
+              </div>
+              {% endif %}
+            </div>
+          </div>
           <div class="col-12"><label class="form-label">Poznámka</label><textarea class="form-control" name="note" rows="4" placeholder="Poznámka k objednávce"></textarea></div>
         </div>
         <button class="btn btn-dark btn-lg rounded-pill mt-4">Vytvořit objednávku</button>
@@ -23,12 +41,13 @@
     <div class="col-lg-5">
       <div class="summary-card mb-3">
         <h4>Doprava a platba</h4>
-        <div class="summary-row"><span>Doručení</span><strong>{{ "2–3 pracovní dny" if store_stock_order else "8–12 dní" }}</strong></div>
-        <div class="summary-row"><span>Způsob doručení</span><strong>{{ shipping_method_label }}</strong></div>
+        <div class="summary-row"><span>Doručení</span><strong>8–12 dní</strong></div>
+        <div class="summary-row"><span>Dopravce</span><strong>Balíkovna - na adresu</strong></div>
         <div class="summary-row"><span>Doprava</span><strong>{{ shipping_label }}</strong></div>
         <div class="small text-secondary mt-2">Doprava je zdarma ke každé objednávce – bez podmínek a bez minimální hodnoty nákupu.</div>
-        <div class="summary-row"><span>Platba</span><strong>QR kódem / převodem</strong></div>
-        <div class="small text-secondary mt-3">Bankovní účet: {{ bank_account }}<br>IBAN: {{ bank_iban }}</div>
+        <div class="summary-row"><span>Platba</span><strong id="paymentSummaryLabel">QR kódem / převodem</strong></div>
+        <div class="small text-secondary mt-3" id="qrPaymentDetails">Bankovní účet: {{ bank_account }}<br>IBAN: {{ bank_iban }}</div>
+        {% if stripe_enabled %}<div class="small text-secondary mt-3 d-none" id="stripePaymentDetails">Po vytvoření objednávky budete přesměrováni na zabezpečenou platební stránku Stripe.</div>{% endif %}
       </div>
       <div class="summary-card">
         <h4>Rekapitulace</h4>
@@ -43,6 +62,24 @@
     </div>
   </div>
 </section>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const qr = document.getElementById('paymentQr');
+  const stripe = document.getElementById('paymentStripe');
+  const label = document.getElementById('paymentSummaryLabel');
+  const qrDetails = document.getElementById('qrPaymentDetails');
+  const stripeDetails = document.getElementById('stripePaymentDetails');
+  function updatePaymentChoice() {
+    const useStripe = !!(stripe && stripe.checked);
+    if (label) label.textContent = useStripe ? 'Platební karta online (Stripe)' : 'QR kódem / převodem';
+    if (qrDetails) qrDetails.classList.toggle('d-none', useStripe);
+    if (stripeDetails) stripeDetails.classList.toggle('d-none', !useStripe);
+  }
+  if (qr) qr.addEventListener('change', updatePaymentChoice);
+  if (stripe) stripe.addEventListener('change', updatePaymentChoice);
+  updatePaymentChoice();
+});
+</script>
 {% endblock %}
 
 

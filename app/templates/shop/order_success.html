@@ -4,17 +4,36 @@
 <section class="container py-5">
   <div class="success-box mx-auto text-center">
     <h1 class="display-6 fw-bold mb-3">Objednávka {{ order.order_number }} byla vytvořena</h1>
-    <p class="lead text-secondary">Platba probíhá výhradně přes QR kód nebo bankovní převod.</p>
+    {% if order.payment_method and order.payment_method.lower().startswith('stripe') %}
+      <p class="lead text-secondary">Online platba probíhá bezpečně přes Stripe. Potvrzení platby se na stránce automaticky aktualizuje.</p>
+      {% if stripe_cancelled %}<div class="alert alert-warning">Platba nebyla dokončena. Můžete ji bezpečně zopakovat tlačítkem níže.</div>{% endif %}
+    {% else %}
+      <p class="lead text-secondary">Platbu můžete provést QR kódem nebo bankovním převodem.</p>
+    {% endif %}
     <div class="row g-4 mt-2 align-items-center">
       <div class="col-lg-6 text-start">
         <div class="summary-row"><span>Celkem k úhradě</span><strong>{{ '{:,.0f}'.format(order.total_price).replace(',', ' ') }} Kč</strong></div>
-        <div class="summary-row"><span>Bankovní účet</span><strong>{{ bank_account }}</strong></div>
-        <div class="summary-row"><span>IBAN</span><strong>{{ bank_iban }}</strong></div>
+        {% if not (order.payment_method and order.payment_method.lower().startswith('stripe')) %}
+          <div class="summary-row"><span>Bankovní účet</span><strong>{{ bank_account }}</strong></div>
+          <div class="summary-row"><span>IBAN</span><strong>{{ bank_iban }}</strong></div>
+        {% else %}
+          <div class="summary-row"><span>Způsob platby</span><strong>Platební karta přes Stripe</strong></div>
+        {% endif %}
         <div class="summary-row"><span>Doručení</span><strong>{{ order.shipping_method }}</strong></div>
         <div class="summary-row"><span>Doprava</span><strong>{% if order.shipping_price and order.shipping_price > 0 %}{{ '{:,.0f}'.format(order.shipping_price).replace(',', ' ') }} Kč{% else %}Zdarma{% endif %}</strong></div>
       </div>
       <div class="col-lg-6">
-        {% if order.qr_image %}
+        {% if order.payment_method and order.payment_method.lower().startswith('stripe') %}
+          <div class="rounded-4 border p-4 h-100 d-flex flex-column align-items-center justify-content-center">
+            <div class="display-5 mb-2"><i class="bi bi-credit-card"></i></div>
+            <strong>Online platba kartou</strong>
+            {% if order.payment_status != 'paid' %}
+              <a class="btn btn-dark rounded-pill mt-3" href="{{ url_for('shop.stripe_pay_order', order_number=order.order_number) }}">Pokračovat k platbě</a>
+            {% else %}
+              <span class="badge text-bg-success mt-3">Zaplaceno</span>
+            {% endif %}
+          </div>
+        {% elif order.qr_image %}
           <img src="{{ url_for('uploaded_file', filename=order.qr_image) }}" class="qr-image rounded-4 shadow-sm" alt="QR kód">
         {% endif %}
       </div>

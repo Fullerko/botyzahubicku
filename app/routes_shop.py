@@ -448,6 +448,119 @@ def _queue_paid_order_for_google_sheets(order):
         )
 
 
+def _stripe_checkout_configured():
+    """Stripe is available only when both the API key and webhook secret exist."""
+    return bool(
+        (os.environ.get('STRIPE_SECRET_KEY') or '').strip()
+        and (os.environ.get('STRIPE_WEBHOOK_SECRET') or '').strip()
+    )
+
+
+def _create_stripe_checkout_session(order):
+    """Create a hosted Stripe Checkout session for an already validated order."""
+    import stripe
+
+    secret_key = (os.environ.get('STRIPE_SECRET_KEY') or '').strip()
+    if not secret_key:
+        raise RuntimeError('Stripe secret key is not configured')
+
+    stripe.api_key = secret_key
+    amount_minor = int(round(float(order.total_price or 0) * 100))
+    if amount_minor <= 0:
+        raise ValueError('Order total must be greater than zero for Stripe Checkout')
+
+    order_url = url_for('shop.order_success', order_number=order.order_number, _external=True)
+    checkout_session = stripe.checkout.Session.create(
+        mode='payment',
+        payment_method_types=['card'],
+        line_items=[{
+            'price_data': {
+                'currency': 'czk',
+                'product_data': {
+                    'name': f'Objednávka {order.order_number} – BotyZaHubičku',
+                    'description': 'Platba objednávky na botyzahubicku.cz',
+                },
+                'unit_amount': amount_minor,
+            },
+            'quantity': 1,
+        }],
+        customer_email=order.email,
+        client_reference_id=str(order.id),
+        metadata={
+            'order_id': str(order.id),
+            'order_number': order.order_number,
+        },
+        payment_intent_data={
+            'metadata': {
+                'order_id': str(order.id),
+                'order_number': order.order_number,
+            }
+        },
+        success_url=order_url + '?stripe=success&session_id={CHECKOUT_SESSION_ID}',
+        cancel_url=order_url + '?stripe=cancelled',
+        locale='cs',
+    )
+    order.stripe_checkout_session_id = checkout_session.id
+    db.session.flush()
+    return checkout_session
+
+
+def _finalize_paid_order(order):
+    """Finalize a paid order exactly once, regardless of payment provider."""
+    if order.payment_status == 'paid' or order.status == 'Zaplaceno' or order.paid_at:
+        _queue_paid_order_for_google_sheets(order)
+        return False
+
+    order.payment_status = 'paid'
+    order.status = 'Zaplaceno'
+    order.paid_at = datetime.now()
+
+    if order.affiliate_partner_name and order.affiliate_commission_amount:
+        partner = AffiliatePartner.query.filter_by(name=order.affiliate_partner_name).first()
+        if partner:
+            partner.commission_balance = (partner.commission_balance or 0) + (order.affiliate_commission_amount or 0)
+
+    db.session.commit()
+    _queue_paid_order_for_google_sheets(order)
+
+    try:
+        invoice_pdf = generate_invoice_pdf(order)
+        send_email(
+            subject=f"Objednávka {order.order_number}",
+            to_email=order.email,
+            html_body=f"""
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px;">
+      <h2 style="margin-bottom: 10px;">Děkujeme za objednávku</h2>
+      <p>Objednávka <strong>{order.order_number}</strong> byla úspěšně zaplacena.</p>
+      <hr style="margin: 20px 0;">
+      <h3>Detail objednávky</h3>
+      <table style="width: 100%; border-collapse: collapse; margin-top: 10px;">
+        <thead><tr><th align="left">Produkt</th><th align="center">Ks</th><th align="right">Cena</th></tr></thead>
+        <tbody>
+          {''.join([f'<tr><td style="padding: 8px 0;">{item.product_name}</td><td align="center">{item.quantity}</td><td align="right">{int(item.unit_price)} Kč</td></tr>' for item in order.items])}
+          {f'<tr><td style="padding: 8px 0; color: #e53935;"><strong>SLEVA</strong></td><td></td><td align="right" style="color: #e53935;">-{int(order.discount_amount or 0)} Kč</td></tr>' if (order.discount_amount and order.discount_amount > 0) else ''}
+        </tbody>
+      </table>
+      <hr style="margin: 20px 0;">
+      <div style="text-align: right;"><strong>Celkem: {int(order.total_price)} Kč</strong></div>
+      <p style="margin-top: 30px;">Fakturu naleznete v příloze tohoto emailu.</p>
+      <p style="margin-top: 20px;">S pozdravem<br><strong>Botyzahubicku.cz</strong></p>
+    </div>
+    """,
+            text_body=f"Děkujeme za objednávku {order.order_number}. Celkem: {order.total_price} Kč",
+            attachments=[{
+                'filename': f'faktura_{order.order_number}.pdf',
+                'content': invoice_pdf.read(),
+                'maintype': 'application',
+                'subtype': 'pdf',
+            }],
+        )
+    except Exception:
+        current_app.logger.exception('Could not send paid-order email for %s', order.order_number)
+    return True
+
+
+
 @shop_bp.route("/api/mark-paid", methods=["POST"])
 def mark_paid_api():
     authorized, reason, status_code = _mark_paid_authorized()
@@ -474,124 +587,14 @@ def mark_paid_api():
             "variableSymbol": vs
         }), 404
 
-    if order.payment_status == "paid":
-        _queue_paid_order_for_google_sheets(order)
-        return jsonify({
-            "ok": True,
-            "reason": "already paid; Google Sheets export queued",
-            "order_id": order.id
-        }), 200
-
-    order.payment_status = "paid"
-    order.status = "Zaplaceno"
-    order.paid_at = datetime.now()
-
-    if order.affiliate_partner_name and order.affiliate_commission_amount:
-        partner = AffiliatePartner.query.filter_by(name=order.affiliate_partner_name).first()
-        if partner:
-            partner.commission_balance = (partner.commission_balance or 0) + (order.affiliate_commission_amount or 0)
-
-    db.session.commit()
-
-    # Queue the export in the database. The payment request never calls Google APIs.
-    _queue_paid_order_for_google_sheets(order)
-
-    # Sumool odesílání je záměrně odpojené; objednávky se po platbě posílají jen do WooCommerce.
-
-    # Stejný princip pro WooCommerce: zákazník zůstává na tomto webu, WooCommerce je jen backend pro dodavatele.
-
-    invoice_pdf = generate_invoice_pdf(order)
-
-    try:
-        send_email(
-            subject=f"Objednávka {order.order_number}",
-            to_email=order.email,
-            html_body=f"""
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px;">
-
-      <h2 style="margin-bottom: 10px;">Děkujeme za objednávku</h2>
-
-      <p>Objednávka <strong>{order.order_number}</strong> byla úspěšně zaplacena.</p>
-
-      <hr style="margin: 20px 0;">
-
-      <h3>Detail objednávky</h3>
-
-      <table style="width: 100%; border-collapse: collapse; margin-top: 10px;">
-        <thead>
-          <tr>
-            <th align="left">Produkt</th>
-            <th align="center">Ks</th>
-            <th align="right">Cena</th>
-          </tr>
-        </thead>
-        <tbody>
-          {"".join([
-            f"""
-            <tr>
-              <td style="padding: 8px 0;">{item.product_name}</td>
-              <td align="center">{item.quantity}</td>
-              <td align="right">{int(item.unit_price)} Kč</td>
-            </tr>
-            """
-            for item in order.items
-          ])}
-
-          {f"""
-          <tr>
-            <td style="padding: 8px 0; color: #e53935;"><strong>SLEVA</strong></td>
-            <td></td>
-            <td align="right" style="color: #e53935;">-{int(order.discount_amount or 0)} Kč</td>
-          </tr>
-          """ if (order.discount_amount and order.discount_amount > 0) else ""}
-
-          <tr>
-            <td colspan="3" style="padding-top: 10px;">
-              <hr style="border: none; border-top: 1px solid #ddd;">
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <hr style="margin: 20px 0;">
-
-      <div style="text-align: right;">
-        <strong>Celkem: {int(order.total_price)} Kč</strong>
-      </div>
-
-      <p style="margin-top: 30px;">
-        Fakturu naleznete v příloze tohoto emailu.
-      </p>
-
-      <p style="margin-top: 20px;">
-        S pozdravem<br>
-        <strong>Botyzahubicku.cz</strong>
-      </p>
-
-    </div>
-    """,
-            text_body=f"""
-    Děkujeme za objednávku {order.order_number}.
-    Celkem: {order.total_price} Kč
-    """,
-            attachments=[
-                {
-                    "filename": f"faktura_{order.order_number}.pdf",
-                    "content": invoice_pdf.read(),
-                    "maintype": "application",
-                    "subtype": "pdf",
-                }
-            ]
-        )
-    except Exception as e:
-        print("EMAIL ERROR:", e)
-        
+    was_newly_paid = _finalize_paid_order(order)
     return jsonify({
         "ok": True,
-        "reason": "marked paid",
+        "reason": "marked paid" if was_newly_paid else "already paid; Google Sheets export queued",
         "order_id": order.id,
         "order_number": order.order_number
     }), 200
+
 
 @shop_bp.route('/api/order-status/<order_number>')
 def order_status(order_number):
@@ -1325,7 +1328,27 @@ def product_detail(slug):
         store_stock_items = StoreStockItem.query.filter_by(product_id=product.id, active=True).all()
         store_stock_items.sort(key=lambda row: (row.available_quantity <= 0, _size_sort_key(row.size)))
 
-    related = Product.query.filter(Product.category_id == product.category_id, Product.id != product.id, Product.active == True).limit(4).all()
+    if from_stock:
+        related_query = Product.query.filter(
+            Product.id != product.id,
+            Product.show_stock.is_(True),
+            Product.store_active.is_(True),
+        )
+        if product.store_category_id:
+            related_query = related_query.filter(db.or_(
+                Product.store_category_id == product.store_category_id,
+                db.and_(Product.store_category_id.is_(None), Product.category_id == product.store_category_id),
+            ))
+        else:
+            related_query = related_query.filter(Product.category_id == product.category_id)
+        related = related_query.order_by(Product.store_featured.desc(), Product.created_at.desc()).limit(4).all()
+    else:
+        related = Product.query.filter(
+            Product.category_id == product.category_id,
+            Product.id != product.id,
+            Product.active.is_(True),
+            Product.show_ordered.is_(True),
+        ).order_by(Product.created_at.desc()).limit(4).all()
     if request.method == 'POST':
         size = (request.form.get('size') or '').strip()
         color = request.form.get('color', '').strip()
@@ -1524,6 +1547,14 @@ def checkout():
     store_stock_order = any(item.get('store_stock_item_id') for item in items)
 
     if request.method == 'POST':
+        payment_choice = (request.form.get('payment_method') or 'qr').strip().lower()
+        if payment_choice not in {'qr', 'stripe'}:
+            flash('Vyberte prosím platnou platební metodu.', 'warning')
+            return redirect(url_for('shop.checkout'))
+        if payment_choice == 'stripe' and not _stripe_checkout_configured():
+            flash('Online platba kartou momentálně není dostupná. Zvolte prosím QR platbu.', 'warning')
+            return redirect(url_for('shop.checkout'))
+
         affiliate_coupon, stored_coupon_code = _resolve_affiliate_for_order(coupon_info)
         affiliate_partner_name = affiliate_coupon.affiliate_partner.name if affiliate_coupon and affiliate_coupon.affiliate_partner else ''
         affiliate_commission_percent = float(affiliate_coupon.commission_percent_partner or 0) if affiliate_coupon else 0
@@ -1538,7 +1569,7 @@ def checkout():
             city=request.form.get('city', '').strip(),
             postal_code=request.form.get('postal_code', '').strip(),
             shipping_method=('Doprava zdarma' if store_stock_order else SHIPPING_METHOD_LABEL),
-            payment_method='QR kód / bankovní převod',
+            payment_method=('Stripe – platební karta' if payment_choice == 'stripe' else 'QR kód / bankovní převod'),
             shipping_price=shipping,
             subtotal=subtotal,
             discount_amount=discount_amount,
@@ -1556,7 +1587,8 @@ def checkout():
                 coupon.uses_count += 1
         db.session.add(order)
         db.session.flush()
-        create_qr_for_order(order)
+        if payment_choice == 'qr':
+            create_qr_for_order(order)
         cart = get_cart()
         for key, item in cart.items():
             product = Product.query.get(item['product_id'])
@@ -1587,6 +1619,16 @@ def checkout():
                 unit_price=(stock_item.display_price if stock_item_id else product.price),
                 color=item.get('color', ''),
             ))
+        stripe_checkout = None
+        if payment_choice == 'stripe':
+            try:
+                stripe_checkout = _create_stripe_checkout_session(order)
+            except Exception:
+                db.session.rollback()
+                current_app.logger.exception('Could not create Stripe Checkout session for a new order')
+                flash('Platební bránu se nepodařilo otevřít. Zkuste to prosím znovu, případně zvolte QR platbu.', 'danger')
+                return redirect(url_for('shop.checkout'))
+
         capture_cart_lead(order.email, name=order.customer_name, phone=order.phone, session_id=request.cookies.get(current_app.config.get('SESSION_COOKIE_NAME', 'session'), ''))
         upsert_contact_from_order(order)
         db.session.commit()
@@ -1594,6 +1636,8 @@ def checkout():
         session['cart'] = {}
         session.pop('coupon', None)
         flash(f'Objednávka {order.order_number} byla úspěšně vytvořena.', 'success')
+        if stripe_checkout is not None:
+            return redirect(stripe_checkout.url, code=303)
         return redirect(url_for('shop.order_success', order_number=order.order_number))
 
     return render_template(
@@ -1611,8 +1655,104 @@ def checkout():
         shipping_label=shipping_label(shipping),
         shipping_method_label=('Doprava zdarma' if store_stock_order else SHIPPING_METHOD_LABEL),
         store_stock_order=store_stock_order,
+        stripe_enabled=_stripe_checkout_configured(),
     )
 
+
+
+@shop_bp.route('/stripe/webhook', methods=['POST'])
+def stripe_webhook():
+    """Verify Stripe's signature and mark a matching order paid."""
+    import stripe
+
+    endpoint_secret = (os.environ.get('STRIPE_WEBHOOK_SECRET') or '').strip()
+    if not endpoint_secret:
+        current_app.logger.error('Stripe webhook secret is not configured')
+        return jsonify({'ok': False, 'error': 'webhook not configured'}), 503
+
+    payload = request.get_data(cache=True)
+    signature = request.headers.get('Stripe-Signature', '')
+    try:
+        event = stripe.Webhook.construct_event(payload, signature, endpoint_secret)
+    except ValueError:
+        return jsonify({'ok': False, 'error': 'invalid payload'}), 400
+    except Exception as exc:
+        # Stripe's Python SDK has exposed this exception through different
+        # namespaces across releases; check the concrete class name instead
+        # of relying on one SDK-specific import path.
+        if exc.__class__.__name__ == 'SignatureVerificationError':
+            return jsonify({'ok': False, 'error': 'invalid signature'}), 400
+        current_app.logger.exception('Unexpected Stripe webhook verification error')
+        return jsonify({'ok': False, 'error': 'webhook verification failed'}), 400
+
+    event_type = event.get('type')
+    if event_type not in {'checkout.session.completed', 'checkout.session.async_payment_succeeded'}:
+        return jsonify({'ok': True, 'ignored': event_type}), 200
+
+    checkout = event['data']['object']
+    if checkout.get('payment_status') != 'paid':
+        return jsonify({'ok': True, 'payment_not_complete': True}), 200
+
+    metadata = checkout.get('metadata') or {}
+    order_id = metadata.get('order_id') or checkout.get('client_reference_id')
+    try:
+        order_id = int(order_id)
+    except (TypeError, ValueError):
+        current_app.logger.error('Stripe session missing valid order_id: %s', checkout.get('id'))
+        return jsonify({'ok': False, 'error': 'order metadata missing'}), 400
+
+    order = Order.query.filter_by(id=order_id).first()
+    if not order:
+        current_app.logger.error('Stripe webhook could not find order id=%s', order_id)
+        return jsonify({'ok': False, 'error': 'order not found'}), 404
+
+    # Do not let a Checkout session pay another order or alter a non-Stripe order.
+    if not str(order.payment_method or '').lower().startswith('stripe'):
+        current_app.logger.error('Stripe session sent for non-Stripe order %s', order.order_number)
+        return jsonify({'ok': False, 'error': 'wrong payment method'}), 400
+    if order.stripe_checkout_session_id and checkout.get('id') != order.stripe_checkout_session_id:
+        current_app.logger.warning('Ignoring outdated Stripe session for order %s', order.order_number)
+        return jsonify({'ok': True, 'ignored': 'outdated session'}), 200
+
+    expected_amount = int(round(float(order.total_price or 0) * 100))
+    actual_amount = int(checkout.get('amount_total') or 0)
+    actual_currency = (checkout.get('currency') or '').lower()
+    if actual_amount != expected_amount or actual_currency != 'czk':
+        current_app.logger.error(
+            'Stripe amount/currency mismatch for %s: got %s %s, expected %s czk',
+            order.order_number, actual_amount, actual_currency, expected_amount
+        )
+        return jsonify({'ok': False, 'error': 'amount mismatch'}), 400
+
+    payment_intent = checkout.get('payment_intent')
+    if isinstance(payment_intent, dict):
+        payment_intent = payment_intent.get('id')
+    order.stripe_payment_intent_id = str(payment_intent or '')
+    db.session.commit()
+    _finalize_paid_order(order)
+    return jsonify({'ok': True, 'order_number': order.order_number}), 200
+
+
+@shop_bp.route('/platba/stripe/<order_number>')
+def stripe_pay_order(order_number):
+    """Start or restart the Stripe Checkout session for an existing unpaid order."""
+    order = Order.query.filter_by(order_number=order_number).first_or_404()
+    if order.payment_status == 'paid':
+        return redirect(url_for('shop.order_success', order_number=order.order_number))
+    if not str(order.payment_method or '').lower().startswith('stripe'):
+        abort(404)
+    if not _stripe_checkout_configured():
+        flash('Online platba kartou momentálně není dostupná. Kontaktujte nás prosím.', 'warning')
+        return redirect(url_for('shop.order_success', order_number=order.order_number))
+    try:
+        checkout_session = _create_stripe_checkout_session(order)
+        db.session.commit()
+        return redirect(checkout_session.url, code=303)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Could not start Stripe Checkout for order %s', order.order_number)
+        flash('Nepodařilo se otevřít platební bránu. Zkuste to prosím znovu.', 'danger')
+        return redirect(url_for('shop.order_success', order_number=order.order_number))
 
 @shop_bp.route('/objednavka/<order_number>')
 def order_success(order_number):
@@ -1624,7 +1764,8 @@ def order_success(order_number):
         bank_account=setting('bank_account', ''),
         bank_iban=setting('bank_iban', ''),
         track_purchase=(order.payment_status == 'paid'),
-        meta_purchase=_meta_order_payload(order) if session.pop('meta_purchase_order_number', None) == order.order_number else None,
+        stripe_cancelled=(request.args.get('stripe') == 'cancelled'),
+        meta_purchase=_meta_order_payload(order) if (order.payment_status == 'paid' and session.pop('meta_purchase_order_number', None) == order.order_number) else None,
     )
 
 

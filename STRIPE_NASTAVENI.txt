@@ -1,0 +1,51 @@
+STRIPE – NASTAVENÍ PRO BOTYZAHUBICKU.CZ
+======================================
+
+Co je v kódu připraveno
+----------------------
+- V pokladně se po zapnutí objeví volba „Platební karta online (Stripe)“.
+- Zákazník se přesměruje na hostovanou zabezpečenou platební stránku Stripe Checkout.
+- QR / bankovní převod zůstává zachovaný jako druhá možnost.
+- Platba se označí jako zaplacená až po ověřeném webhooku Stripe.
+- Po potvrzení platby se použije stávající proces: stav objednávky, faktura/e-mail a Google Sheets.
+
+Co nastavit ve Stripe
+---------------------
+1. Otevři https://dashboard.stripe.com/apikeys .
+2. Nejdřív zapni Test mode / testovací režim a zkopíruj Secret key začínající sk_test_.
+   Nastav ho v Renderu jako STRIPE_SECRET_KEY.
+3. Otevři https://dashboard.stripe.com/webhooks a přidej webhook endpoint:
+   https://botyzahubicku.cz/stripe/webhook
+4. U endpointu vyber tyto události:
+   - checkout.session.completed
+   - checkout.session.async_payment_succeeded
+5. Ulož endpoint a v jeho detailu zobraz Signing secret (začíná whsec_).
+   Tento klíč nastav v Renderu jako STRIPE_WEBHOOK_SECRET.
+6. V Renderu otevři svůj web service → Environment a přidej obě proměnné:
+   STRIPE_SECRET_KEY=sk_test_...
+   STRIPE_WEBHOOK_SECRET=whsec_...
+   Ulož změny a nech službu znovu nasadit/restartovat.
+7. Otestuj objednávku v testovacím režimu. Dokud nejsou obě proměnné
+   nastavené, volba Stripe se na webu zákazníkům vůbec nezobrazí.
+
+Přechod na skutečné platby
+--------------------------
+- Po dokončení ověření Stripe účtu přepni Stripe Dashboard do Live mode.
+- Zkopíruj live Secret key začínající sk_live_ a nahraď jím STRIPE_SECRET_KEY.
+- V Live mode vytvoř/zapni samostatný webhook endpoint se stejnou URL a stejnými
+  dvěma událostmi. Z jeho detailu zkopíruj live Signing secret whsec_ a nahraď
+  jím STRIPE_WEBHOOK_SECRET. Testovací a live klíče se nesmí míchat.
+
+Důležité zabezpečení
+-------------------
+- Žádný klíč nevkládej do HTML, JavaScriptu, ZIPu, GitHubu ani veřejného chatu.
+- Oba klíče patří pouze do Environment Variables na Renderu.
+- Tento projekt používá Stripe-hosted Checkout, proto nepotřebuje
+  STRIPE_PUBLISHABLE_KEY (pk_...). Zákazník zadává kartu přímo na stránce Stripe.
+- Nikomu neposílej hodnoty sk_... ani whsec_.... Pokud už byly zveřejněny,
+  ve Stripe je zneplatni/otoč a v Renderu nahraď novými.
+
+Poznámka k ověření
+------------------
+Kódová syntaxe a šablony byly zkontrolovány. Kompletní transakční test vyžaduje
+Stripe účet, nastavený webhook a testovací klíče v Renderu.

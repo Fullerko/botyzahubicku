@@ -17,10 +17,9 @@
       {% endif %}
     </div>
     <div class="d-flex gap-2 flex-wrap">
+      {# The /sklad page deliberately has no link/button to /objednano. #}
       {% if listing_type == 'ordered' %}
         <a class="btn btn-outline-dark rounded-pill" href="{{ url_for('shop.store_stock') }}">Zobrazit sklad</a>
-      {% else %}
-        <a class="btn btn-outline-dark rounded-pill" href="{{ url_for('shop.ordered_products') }}">Zobrazit objednáno</a>
       {% endif %}
       <a class="btn btn-dark rounded-pill" href="{{ url_for('shop.products') }}">Všechny produkty</a>
     </div>

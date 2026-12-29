@@ -238,6 +238,8 @@ class Order(db.Model):
     variable_symbol = db.Column(db.String(30), unique=True, nullable=True, index=True)
     paid_at = db.Column(db.DateTime, nullable=True)
     fio_transaction_id = db.Column(db.String(100), unique=True, nullable=True)
+    stripe_checkout_session_id = db.Column(db.String(255), nullable=True, index=True)
+    stripe_payment_intent_id = db.Column(db.String(255), nullable=True)
 
     coupon_code = db.Column(db.String(40), default='')
     coupon_id = db.Column(db.Integer, db.ForeignKey('coupon.id'), nullable=True)

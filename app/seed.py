@@ -118,6 +118,8 @@ def ensure_schema_columns():
             'google_sheets_synced_at': "ALTER TABLE 'order' ADD COLUMN google_sheets_synced_at DATETIME",
             'google_sheets_sync_message': "ALTER TABLE 'order' ADD COLUMN google_sheets_sync_message TEXT DEFAULT ''",
             'google_sheets_row': "ALTER TABLE 'order' ADD COLUMN google_sheets_row INTEGER",
+            'stripe_checkout_session_id': "ALTER TABLE 'order' ADD COLUMN stripe_checkout_session_id VARCHAR(255)",
+            'stripe_payment_intent_id': "ALTER TABLE 'order' ADD COLUMN stripe_payment_intent_id VARCHAR(255)",
         },
     }
     with engine.begin() as conn:
