@@ -1,55 +1,55 @@
-STRIPE – NASTAVENÍ PRO BOTYZAHUBICKU.CZ
-======================================
+STRIPE – VLOŽENÁ PLATEBNÍ BRÁNA PRO BOTYZAHUBICKU.CZ
+====================================================
 
-Co je v kódu připraveno
+Co se změnilo
+-------------
+- Zákazník už neodchází na samostatnou stránku checkout.stripe.com.
+- Stripe Embedded Checkout se zobrazí uvnitř stránky na botyzahubicku.cz.
+- Zachovává se současná tvorba objednávky, QR platba, webhook, fakturace,
+  e-maily a synchronizace zaplacených objednávek.
+- Objednávka se označí jako zaplacená pouze po potvrzeném Stripe webhooku.
+
+Proměnné prostředí v Renderu
+----------------------------
+STRIPE_PUBLISHABLE_KEY=pk_live_...
+STRIPE_SECRET_KEY=sk_live_... nebo rk_live_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+
+Důležité:
+- STRIPE_PUBLISHABLE_KEY je veřejný klíč určený pro Stripe.js. Může být
+  předán do prohlížeče, ale nastavuje se v Render Environment.
+- STRIPE_SECRET_KEY zůstává pouze na serveru. Nikdy jej nedávej do HTML,
+  JavaScriptu, ZIPu ani GitHubu.
+- STRIPE_WEBHOOK_SECRET zůstává beze změny. Není potřeba vytvářet nový webhook,
+  pokud stávající endpoint stále ukazuje na https://botyzahubicku.cz/stripe/webhook.
+
+Stripe Dashboard
+----------------
+Stávající webhook endpoint a události ponech:
+- checkout.session.completed
+- checkout.session.async_payment_succeeded
+
+Kód používá Stripe API verzi účtu 2026-12-16.endive:
+- ui_mode=embedded_page
+- Stripe.js z https://js.stripe.com/endive/stripe.js
+- createEmbeddedCheckoutPage(...)
+- allowed_payment_method_types=['card']
+- return_url + redirect_on_completion='if_required'
+
+Nasazení
+--------
+1. V Renderu → Environment přidej STRIPE_PUBLISHABLE_KEY se svým live pk_live_...
+2. STRIPE_SECRET_KEY a STRIPE_WEBHOOK_SECRET ponech jako platné live klíče.
+3. Ulož změny a vyčkej na dokončení redeploye.
+4. Založ novou objednávku s platbou kartou. Zobrazí se stránka na doméně
+   botyzahubicku.cz s vloženým Stripe formulářem.
+5. Po úhradě se webhookem ověří platba a zákazník se vrátí na potvrzení objednávky.
+
+Bezpečnost a testování
 ----------------------
-- V pokladně se po zapnutí objeví volba „Platební karta online (Stripe)“.
-- Zákazník se přesměruje na hostovanou zabezpečenou platební stránku Stripe Checkout.
-- QR / bankovní převod zůstává zachovaný jako druhá možnost.
-- Platba se označí jako zaplacená až po ověřeném webhooku Stripe.
-- Po potvrzení platby se použije stávající proces: stav objednávky, faktura/e-mail a Google Sheets.
-
-Co nastavit ve Stripe
----------------------
-1. Otevři https://dashboard.stripe.com/apikeys .
-2. Nejdřív zapni Test mode / testovací režim a zkopíruj Secret key začínající sk_test_.
-   Nastav ho v Renderu jako STRIPE_SECRET_KEY.
-3. Otevři https://dashboard.stripe.com/webhooks a přidej webhook endpoint:
-   https://botyzahubicku.cz/stripe/webhook
-4. U endpointu vyber tyto události:
-   - checkout.session.completed
-   - checkout.session.async_payment_succeeded
-5. Ulož endpoint a v jeho detailu zobraz Signing secret (začíná whsec_).
-   Tento klíč nastav v Renderu jako STRIPE_WEBHOOK_SECRET.
-6. V Stripe Dashboardu otevři https://dashboard.stripe.com/settings/payment_methods a v testovacím režimu zkontroluj, že je zapnutá metoda Cards (platební karty). Kód už neposílá payment_method_types; aktuální Stripe API spravuje metody plateb přes toto nastavení Dashboardu. Pokud chceš nabízet pouze karty, vypni ostatní metody, které nechceš zobrazovat.
-7. V Renderu otevři svůj web service → Environment a přidej obě proměnné:
-   STRIPE_SECRET_KEY=sk_test_...
-   STRIPE_WEBHOOK_SECRET=whsec_...
-   Ulož změny a nech službu znovu nasadit/restartovat.
-8. Otestuj objednávku v testovacím režimu. Dokud nejsou obě proměnné
-   nastavené, volba Stripe se na webu zákazníkům vůbec nezobrazí.
-
-Přechod na skutečné platby
---------------------------
-- Po dokončení ověření Stripe účtu přepni Stripe Dashboard do Live mode.
-- Zkopíruj live Secret key začínající sk_live_ a nahraď jím STRIPE_SECRET_KEY.
-- V Live mode vytvoř/zapni samostatný webhook endpoint se stejnou URL a stejnými
-  dvěma událostmi. Z jeho detailu zkopíruj live Signing secret whsec_ a nahraď
-  jím STRIPE_WEBHOOK_SECRET. Testovací a live klíče se nesmí míchat.
-
-Důležité zabezpečení
--------------------
-- Žádný klíč nevkládej do HTML, JavaScriptu, ZIPu, GitHubu ani veřejného chatu.
-- Oba klíče patří pouze do Environment Variables na Renderu.
-- Tento projekt používá Stripe-hosted Checkout, proto nepotřebuje
-  STRIPE_PUBLISHABLE_KEY (pk_...). Zákazník zadává kartu přímo na stránce Stripe.
-- Nikomu neposílej hodnoty sk_... ani whsec_.... Pokud už byly zveřejněny,
-  ve Stripe je zneplatni/otoč a v Renderu nahraď novými.
-
-Poznámka k ověření
-------------------
-Kódová syntaxe a šablony byly zkontrolovány. Kompletní transakční test vyžaduje
-Stripe účet, nastavený webhook a testovací klíče v Renderu.
-
-
-DŮLEŽITÉ: Při testování musí STRIPE_SECRET_KEY začínat sk_test_ (nebo rk_test_) a STRIPE_WEBHOOK_SECRET musí pocházet z webhooku v TEST režimu. Klíče rk_live_/sk_live_ posílají požadavky do ostrého režimu.
+- Číslo karty, CVC a další údaje zadává zákazník do komponenty Stripe v iframe.
+  Flask server je nepřijímá ani neukládá.
+- Testuj nejprve ideálně v Stripe test mode s odpovídajícími test klíči i test
+  webhookem. Live klíče znamenají skutečné platby.
+- Tento balíček mění platební UI, ale sám nemůže provést transakční test proti
+  tvému živému Stripe účtu a Render databázi.

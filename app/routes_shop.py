@@ -449,15 +449,16 @@ def _queue_paid_order_for_google_sheets(order):
 
 
 def _stripe_checkout_configured():
-    """Stripe is available only when both the API key and webhook secret exist."""
+    """Stripe is available only when live/test API, publishable and webhook keys exist."""
     return bool(
         (os.environ.get('STRIPE_SECRET_KEY') or '').strip()
+        and (os.environ.get('STRIPE_PUBLISHABLE_KEY') or '').strip()
         and (os.environ.get('STRIPE_WEBHOOK_SECRET') or '').strip()
     )
 
 
 def _create_stripe_checkout_session(order):
-    """Create a hosted Stripe Checkout session for an already validated order."""
+    """Create an embedded Stripe Checkout session for an already validated order."""
     import stripe
 
     secret_key = (os.environ.get('STRIPE_SECRET_KEY') or '').strip()
@@ -471,10 +472,11 @@ def _create_stripe_checkout_session(order):
 
     order_url = url_for('shop.order_success', order_number=order.order_number, _external=True)
     checkout_session = stripe.checkout.Session.create(
+        # The account currently uses Stripe API 2026-12-16.endive. In this API
+        # version the embedded Checkout mode is named "embedded_page".
+        ui_mode='embedded_page',
         mode='payment',
-        # Stripe API 2026-09-30.endive and newer no longer accept
-        # payment_method_types when creating Checkout Sessions.
-        # Use the replacement allow-list to offer card payments only.
+        # The new API uses allowed_payment_method_types, not payment_method_types.
         allowed_payment_method_types=['card'],
         line_items=[{
             'price_data': {
@@ -499,8 +501,10 @@ def _create_stripe_checkout_session(order):
                 'order_number': order.order_number,
             }
         },
-        success_url=order_url + '?stripe=success&session_id={CHECKOUT_SESSION_ID}',
-        cancel_url=order_url + '?stripe=cancelled',
+        # For cards, keep the customer on the embedded page when possible.
+        # Redirect-based authentication returns to this same-site URL.
+        redirect_on_completion='if_required',
+        return_url=order_url + '?stripe=success&session_id={CHECKOUT_SESSION_ID}',
         locale='cs',
     )
     order.stripe_checkout_session_id = checkout_session.id
@@ -1640,7 +1644,9 @@ def checkout():
         session.pop('coupon', None)
         flash(f'Objednávka {order.order_number} byla úspěšně vytvořena.', 'success')
         if stripe_checkout is not None:
-            return redirect(stripe_checkout.url, code=303)
+            # Keep the customer on botyzahubicku.cz. The following page mounts
+            # Stripe Embedded Checkout inside our own layout.
+            return redirect(url_for('shop.stripe_pay_order', order_number=order.order_number))
         return redirect(url_for('shop.order_success', order_number=order.order_number))
 
     return render_template(
@@ -1738,23 +1744,69 @@ def stripe_webhook():
 
 @shop_bp.route('/platba/stripe/<order_number>')
 def stripe_pay_order(order_number):
-    """Start or restart the Stripe Checkout session for an existing unpaid order."""
+    """Render Stripe Embedded Checkout inside a BotyZaHubicku page."""
     order = Order.query.filter_by(order_number=order_number).first_or_404()
-    if order.payment_status == 'paid':
+    if order.payment_status == 'paid' or order.status == 'Zaplaceno':
         return redirect(url_for('shop.order_success', order_number=order.order_number))
     if not str(order.payment_method or '').lower().startswith('stripe'):
         abort(404)
     if not _stripe_checkout_configured():
         flash('Online platba kartou momentálně není dostupná. Kontaktujte nás prosím.', 'warning')
         return redirect(url_for('shop.order_success', order_number=order.order_number))
+
+    import stripe
+    stripe.api_key = (os.environ.get('STRIPE_SECRET_KEY') or '').strip()
+    checkout_session = None
+
     try:
-        checkout_session = _create_stripe_checkout_session(order)
-        db.session.commit()
-        return redirect(checkout_session.url, code=303)
+        # Reuse an existing open embedded session to avoid creating duplicate
+        # payment sessions when the customer refreshes the payment page.
+        if order.stripe_checkout_session_id:
+            try:
+                existing_session = stripe.checkout.Session.retrieve(order.stripe_checkout_session_id)
+                existing_status = getattr(existing_session, 'status', None)
+                existing_ui_mode = getattr(existing_session, 'ui_mode', None)
+                existing_client_secret = getattr(existing_session, 'client_secret', None)
+
+                if (existing_status == 'open'
+                        and existing_ui_mode == 'embedded_page'
+                        and existing_client_secret):
+                    checkout_session = existing_session
+                elif existing_status == 'open':
+                    # If the order has an older hosted Checkout Session, expire
+                    # it before creating the embedded replacement.
+                    stripe.checkout.Session.expire(order.stripe_checkout_session_id)
+                elif existing_status == 'complete':
+                    return redirect(url_for('shop.order_success', order_number=order.order_number))
+            except Exception as retrieve_error:
+                # A stale/missing session ID can be replaced by a fresh session.
+                # Check the class name for compatibility across Stripe SDK releases.
+                if retrieve_error.__class__.__name__ not in {'InvalidRequestError', 'StripeInvalidRequestError'}:
+                    raise
+                current_app.logger.warning(
+                    'Stored Stripe Checkout session %s could not be retrieved; creating a replacement for order %s',
+                    order.stripe_checkout_session_id, order.order_number
+                )
+
+        if checkout_session is None:
+            checkout_session = _create_stripe_checkout_session(order)
+            db.session.commit()
+
+        client_secret = getattr(checkout_session, 'client_secret', None)
+        if not client_secret:
+            raise RuntimeError('Stripe did not return a client secret for the embedded Checkout session')
+
+        return render_template(
+            'shop/stripe_payment.html',
+            order=order,
+            stripe_publishable_key=(os.environ.get('STRIPE_PUBLISHABLE_KEY') or '').strip(),
+            stripe_client_secret=client_secret,
+            order_success_url=url_for('shop.order_success', order_number=order.order_number),
+        )
     except Exception:
         db.session.rollback()
-        current_app.logger.exception('Could not start Stripe Checkout for order %s', order.order_number)
-        flash('Nepodařilo se otevřít platební bránu. Zkuste to prosím znovu.', 'danger')
+        current_app.logger.exception('Could not render embedded Stripe Checkout for order %s', order.order_number)
+        flash('Nepodařilo se načíst zabezpečený platební formulář. Zkuste to prosím znovu.', 'danger')
         return redirect(url_for('shop.order_success', order_number=order.order_number))
 
 @shop_bp.route('/objednavka/<order_number>')

@@ -1,0 +1,85 @@
+{% extends 'base.html' %}
+{% block title %}Bezpečná platba | BotyZaHubičku{% endblock %}
+{% block content %}
+<section class="container py-4 py-lg-5">
+  <div class="row justify-content-center">
+    <div class="col-12 col-lg-9 col-xl-8">
+      <div class="mb-3">
+        <a class="text-decoration-none text-secondary small" href="{{ url_for('shop.order_success', order_number=order.order_number) }}">
+          <i class="bi bi-arrow-left me-1"></i>Zpět k objednávce
+        </a>
+      </div>
+      <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
+        <div class="p-4 p-md-5" style="background:linear-gradient(135deg,#fff7f2 0%,#ffffff 75%);">
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <span class="d-inline-flex align-items-center justify-content-center rounded-circle" style="width:42px;height:42px;background:#fff0e8;color:#e95719;">
+              <i class="bi bi-shield-lock fs-5"></i>
+            </span>
+            <span class="small fw-semibold text-uppercase" style="letter-spacing:.08em;color:#e95719;">Zabezpečená platba</span>
+          </div>
+          <h1 class="h2 fw-bold mb-2">Dokončete platbu kartou</h1>
+          <p class="text-secondary mb-0">Platbu bezpečně zpracovává Stripe. Zůstáváte na webu BotyZaHubičku.</p>
+        </div>
+        <div class="px-4 px-md-5 py-3 border-top border-bottom bg-body-tertiary">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <div class="small text-secondary">Objednávka</div>
+              <strong>{{ order.order_number }}</strong>
+            </div>
+            <div class="text-md-end">
+              <div class="small text-secondary">Celkem k úhradě</div>
+              <strong class="fs-4">{{ '{:,.0f}'.format(order.total_price).replace(',', ' ') }} Kč</strong>
+            </div>
+          </div>
+        </div>
+        <div class="p-3 p-md-4 p-lg-5">
+          <div id="stripeEmbeddedCheckout" aria-label="Bezpečný platební formulář Stripe">
+            <div class="text-center py-5 text-secondary" id="stripeLoading">
+              <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+              Načítám bezpečný platební formulář…
+            </div>
+          </div>
+          <div id="stripeLoadError" class="alert alert-danger mt-3 d-none" role="alert">
+            Platební formulář se nepodařilo načíst. Obnovte stránku nebo se vraťte k objednávce a zkuste platbu znovu.
+          </div>
+        </div>
+        <div class="px-4 px-md-5 py-3 bg-body-tertiary border-top d-flex flex-wrap justify-content-center align-items-center gap-2 text-secondary small">
+          <i class="bi bi-lock-fill"></i>
+          <span>Údaje z platební karty zpracovává přímo Stripe. BotyZaHubičku je neukládá.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<script src="https://js.stripe.com/endive/stripe.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', async function () {
+  const container = document.getElementById('stripeEmbeddedCheckout');
+  const loading = document.getElementById('stripeLoading');
+  const errorBox = document.getElementById('stripeLoadError');
+  const publishableKey = {{ stripe_publishable_key|tojson }};
+  const clientSecret = {{ stripe_client_secret|tojson }};
+  const successUrl = {{ order_success_url|tojson }};
+
+  try {
+    if (!window.Stripe) throw new Error('Stripe.js se nepodařilo načíst.');
+    if (!publishableKey || !clientSecret) throw new Error('Chybí nastavení platební brány.');
+
+    const stripe = Stripe(publishableKey);
+    const embeddedCheckout = await stripe.createEmbeddedCheckoutPage({
+      fetchClientSecret: async function () { return clientSecret; },
+      onComplete: function () {
+        window.location.assign(successUrl + '?stripe=success');
+      }
+    });
+
+    if (loading) loading.remove();
+    embeddedCheckout.mount('#stripeEmbeddedCheckout');
+  } catch (error) {
+    console.error('Stripe Embedded Checkout could not be mounted:', error);
+    if (loading) loading.remove();
+    if (errorBox) errorBox.classList.remove('d-none');
+  }
+});
+</script>
+{% endblock %}
