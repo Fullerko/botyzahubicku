@@ -22,12 +22,14 @@
           <div class="col-md-6"><label class="form-label">Jméno a příjmení</label><input class="form-control" value="{{ checkout_order.customer_name }}" readonly></div>
           <div class="col-md-6"><label class="form-label">E-mail</label><input class="form-control" value="{{ checkout_order.email }}" readonly></div>
           <div class="col-md-6"><label class="form-label">Telefon</label><input class="form-control" value="{{ checkout_order.phone }}" readonly></div>
+          {% if not (checkout_order.pickup_point_id or checkout_order.pickup_point_carrier_point_id) %}
           <div class="col-md-6"><label class="form-label">PSČ</label><input class="form-control" value="{{ checkout_order.postal_code }}" readonly></div>
           <div class="col-12"><label class="form-label">Ulice a číslo</label><input class="form-control" value="{{ checkout_order.street }}" readonly></div>
           <div class="col-md-6"><label class="form-label">Město</label><input class="form-control" value="{{ checkout_order.city }}" readonly></div>
+          {% endif %}
           <div class="col-md-6"><label class="form-label">Způsob platby</label><input class="form-control" value="Platební karta online" readonly></div>
         </div>
-        {% if checkout_order.pickup_point_id %}
+        {% if checkout_order.pickup_point_id or checkout_order.pickup_point_carrier_point_id %}
         <div class="alert alert-light border mt-3 mb-0">
           <strong><i class="bi bi-geo-alt-fill me-1" style="color:#e95719"></i>Výdejní místo Zásilkovny</strong><br>
           {{ checkout_order.pickup_point_name }}<br>
@@ -237,49 +239,57 @@ document.addEventListener('DOMContentLoaded', function () {
   <div class="row g-5">
     <div class="col-lg-7">
       <h1 class="h2 mb-4">Dokončení objednávky</h1>
-      <form method="post" class="checkout-form">
+      <form method="post" class="checkout-form" data-store-stock-order="{{ '1' if store_stock_order else '0' }}">
         <div class="row g-3">
           <div class="col-md-6"><label class="form-label">Jméno a příjmení</label><input class="form-control" name="customer_name" id="checkoutName" value="{{ current_user.full_name if current_user.is_authenticated else '' }}" required></div>
           <div class="col-md-6"><label class="form-label">E-mail</label><input class="form-control" type="email" name="email" id="checkoutEmail" data-cart-lead-email value="{{ current_user.email if current_user.is_authenticated else '' }}" required></div>
           <div class="col-md-6"><label class="form-label">Telefon</label><input class="form-control" name="phone" id="checkoutPhone" required></div>
+
+          {% if store_stock_order %}
+          {# Destination details are populated from the server-validated Packeta pickup point. #}
+          <input type="hidden" name="street" value="">
+          <input type="hidden" name="city" value="">
+          <input type="hidden" name="postal_code" value="">
+          <input type="hidden" name="shipping_choice" value="packeta">
+          <div class="col-12">
+            <div class="border rounded-4 p-3 p-md-4">
+              <div class="d-flex align-items-center gap-2 mb-2">
+                <i class="bi bi-box-seam fs-4" style="color:#e95719"></i>
+                <div>
+                  <strong class="d-block">Doručení ze skladu – Zásilkovna / Z-BOX</strong>
+                  <small class="text-secondary">Objednávky ze sekce Skladem doručujeme na vybrané výdejní místo.</small>
+                </div>
+              </div>
+              {% if packeta_ready %}
+              <div id="packetaPickerPanel" class="mt-3">
+                <button type="button" class="btn btn-dark rounded-pill px-4" id="openPacketaWidget">
+                  <i class="bi bi-geo-alt me-2"></i>Vybrat Z-BOX nebo výdejní místo
+                </button>
+                <input type="hidden" name="packeta_point_json" id="packetaPointJson" value="">
+                <div id="packetaSelectedPoint" class="mt-3 small" aria-live="polite">Zatím nemáte vybrané výdejní místo.</div>
+                <div id="packetaWidgetError" class="small text-danger mt-2" role="alert"></div>
+              </div>
+              {% else %}
+              <div class="alert alert-warning small mt-3 mb-0" role="status">
+                Výběr Z-BOXu je momentálně nedostupný. Zkontrolujte proměnnou <code>PACKETA_API_KEY</code> v Render → Environment a proveďte nový deploy.
+              </div>
+              {% endif %}
+            </div>
+          </div>
+          {% else %}
+          {# The original /objednano checkout continues to deliver to the customer's address. #}
+          <input type="hidden" name="shipping_choice" value="address">
           <div class="col-md-6"><label class="form-label">PSČ</label><input class="form-control" name="postal_code" value="{{ current_user.postal_code if current_user.is_authenticated else '' }}" required></div>
           <div class="col-12"><label class="form-label">Ulice a číslo</label><input class="form-control" name="street" value="{{ current_user.address if current_user.is_authenticated else '' }}" required></div>
           <div class="col-md-6"><label class="form-label">Město</label><input class="form-control" name="city" value="{{ current_user.city if current_user.is_authenticated else '' }}" required></div>
           <div class="col-12">
-            <label class="form-label fw-semibold d-block">Způsob doručení</label>
-            <div class="row g-2">
-              <div class="col-md-6">
-                <label class="border rounded-4 p-3 w-100 h-100 d-flex gap-2 align-items-start" for="shippingAddress">
-                  <input class="form-check-input mt-1" type="radio" name="shipping_choice" id="shippingAddress" value="address" checked>
-                  <span><strong>Doručení na adresu</strong><small class="d-block text-secondary">Doručení na zadanou adresu</small></span>
-                </label>
-              </div>
-              <div class="col-md-6">
-                <label class="border rounded-4 p-3 w-100 h-100 d-flex gap-2 align-items-start {% if not packeta_ready %}opacity-75{% endif %}" for="shippingPacketa">
-                  <input class="form-check-input mt-1" type="radio" name="shipping_choice" id="shippingPacketa" value="packeta" {% if not packeta_ready %}disabled{% endif %}>
-                  <span><strong>Zásilkovna / Z-BOX</strong><small class="d-block text-secondary">Výběr výdejního místa na mapě</small></span>
-                </label>
-              </div>
-            </div>
-            {% if not packeta_ready %}
-            <div class="alert alert-warning small mt-3 mb-0" role="status">
-              Zásilkovna zatím není dostupná: server nenačetl platný 16znakový klíč <code>PACKETA_API_KEY</code>. V Render → Environment zkontrolujte přesný název proměnné a zda je nastavená pro správnou službu a prostředí. Poté spusťte nový deploy.
-            </div>
-            {% endif %}
-            <div id="packetaPickerPanel" class="mt-3 p-3 rounded-4 border" hidden>
-              {% if packeta_ready %}
-              <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-2">
-                <button type="button" class="btn btn-outline-dark rounded-pill px-4" id="openPacketaWidget">
-                  <i class="bi bi-geo-alt me-2"></i>Vybrat výdejní místo
-                </button>
-                <span class="small text-secondary">Vyberte pobočku nebo Z-BOX v mapě Zásilkovny.</span>
-              </div>
-              <input type="hidden" name="packeta_point_json" id="packetaPointJson" value="">
-              <div id="packetaSelectedPoint" class="mt-3 small" aria-live="polite">Zatím nemáte vybrané výdejní místo.</div>
-              <div id="packetaWidgetError" class="small text-danger mt-2" role="alert"></div>
-              {% endif %}
+            <div class="border rounded-4 p-3 d-flex align-items-center gap-2">
+              <i class="bi bi-house-door fs-4" style="color:#e95719"></i>
+              <div><strong class="d-block">Doručení na adresu</strong><small class="text-secondary">Zásilka bude doručena na adresu uvedenou výše.</small></div>
             </div>
           </div>
+          {% endif %}
+
           <div class="col-12">
             <label class="form-label fw-semibold d-block">Způsob platby</label>
             <div class="row g-2">
@@ -301,15 +311,15 @@ document.addEventListener('DOMContentLoaded', function () {
           </div>
           <div class="col-12"><label class="form-label">Poznámka</label><textarea class="form-control" name="note" rows="4" placeholder="Poznámka k objednávce"></textarea></div>
         </div>
-        <button class="btn btn-dark btn-lg rounded-pill mt-4" id="checkoutSubmitButton">Vytvořit objednávku</button>
+        <button class="btn btn-dark btn-lg rounded-pill mt-4" id="checkoutSubmitButton" {% if store_stock_order and not packeta_ready %}disabled{% endif %}>Vytvořit objednávku</button>
       </form>
     </div>
     <div class="col-lg-5">
       <div class="summary-card mb-3">
         <h4>Doprava a platba</h4>
-        <div class="summary-row"><span>Doručení</span><strong>8–12 dní</strong></div>
-        <div class="summary-row"><span>Dopravce</span><strong id="shippingSummaryLabel">Balíkovna - na adresu</strong></div>
-        <div class="summary-row" id="packetaSummaryRow" hidden><span>Výdejní místo</span><strong class="text-end" id="packetaSummaryName">—</strong></div>
+        <div class="summary-row"><span>Doručení</span><strong>{% if store_stock_order %}2–3 pracovní dny{% else %}8–12 dní{% endif %}</strong></div>
+        <div class="summary-row"><span>Dopravce</span><strong id="shippingSummaryLabel">{% if store_stock_order %}Zásilkovna / Z-BOX{% else %}Balíkovna - na adresu{% endif %}</strong></div>
+        {% if store_stock_order %}<div class="summary-row" id="packetaSummaryRow"><span>Výdejní místo</span><strong class="text-end" id="packetaSummaryName">Zatím nevybráno</strong></div>{% endif %}
         <div class="summary-row"><span>Doprava</span><strong>{{ shipping_label }}</strong></div>
         <div class="small text-secondary mt-2">Doprava je zdarma ke každé objednávce – bez podmínek a bez minimální hodnoty nákupu.</div>
         <div class="summary-row"><span>Platba</span><strong id="paymentSummaryLabel">QR kódem / převodem</strong></div>
@@ -329,33 +339,19 @@ document.addEventListener('DOMContentLoaded', function () {
     </div>
   </div>
 </section>
-{% if packeta_ready %}
+{% if store_stock_order and packeta_ready %}
 <script src="https://widget.packeta.com/v6/www/js/library.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
   const apiKey = {{ packeta_api_key|tojson }};
-  const packetaChoice = document.getElementById('shippingPacketa');
-  const addressChoice = document.getElementById('shippingAddress');
   const panel = document.getElementById('packetaPickerPanel');
   const openButton = document.getElementById('openPacketaWidget');
   const selectedInput = document.getElementById('packetaPointJson');
   const selectedLabel = document.getElementById('packetaSelectedPoint');
   const widgetError = document.getElementById('packetaWidgetError');
-  const shippingSummary = document.getElementById('shippingSummaryLabel');
-  const packetaSummaryRow = document.getElementById('packetaSummaryRow');
   const packetaSummaryName = document.getElementById('packetaSummaryName');
   const checkoutForm = document.querySelector('.checkout-form');
-  if (!packetaChoice || !addressChoice || !panel || !openButton || !checkoutForm) return;
-
-  function updateShippingChoice() {
-    const usePacketa = packetaChoice.checked;
-    panel.hidden = !usePacketa;
-    if (shippingSummary) shippingSummary.textContent = usePacketa ? 'Zásilkovna / Z-BOX' : 'Balíkovna - na adresu';
-    if (packetaSummaryRow) packetaSummaryRow.hidden = !usePacketa || !selectedInput.value;
-  }
-  packetaChoice.addEventListener('change', updateShippingChoice);
-  addressChoice.addEventListener('change', updateShippingChoice);
-  updateShippingChoice();
+  if (!panel || !openButton || !selectedInput || !selectedLabel || !widgetError || !checkoutForm) return;
 
   openButton.addEventListener('click', function () {
     widgetError.textContent = '';
@@ -379,21 +375,23 @@ document.addEventListener('DOMContentLoaded', function () {
         pickupPointType: point.pickupPointType || ''
       };
       selectedInput.value = JSON.stringify(safePoint);
-      selectedLabel.innerHTML = '<strong>Vybrané výdejní místo:</strong><br>' +
-        [safePoint.name, safePoint.street, [safePoint.zip, safePoint.city].filter(Boolean).join(' ')].filter(Boolean).map(function (v) {
-          const span = document.createElement('span'); span.textContent = v; return span.outerHTML;
-        }).join('<br>');
+      selectedLabel.replaceChildren();
+      const title = document.createElement('strong');
+      title.textContent = 'Vybrané výdejní místo:';
+      selectedLabel.appendChild(title);
+      [safePoint.name, safePoint.street, [safePoint.zip, safePoint.city].filter(Boolean).join(' ')].filter(Boolean).forEach(function (value) {
+        const line = document.createElement('div');
+        line.textContent = value;
+        selectedLabel.appendChild(line);
+      });
       if (packetaSummaryName) packetaSummaryName.textContent = safePoint.name || 'Vybráno';
-      if (packetaSummaryRow) packetaSummaryRow.hidden = !packetaChoice.checked;
-      updateShippingChoice();
     }, options);
   });
 
   checkoutForm.addEventListener('submit', function (event) {
-    if (packetaChoice.checked && !selectedInput.value) {
+    if (!selectedInput.value) {
       event.preventDefault();
       widgetError.textContent = 'Nejdříve prosím vyberte výdejní místo Zásilkovny.';
-      panel.hidden = false;
       openButton.focus();
     }
   });

@@ -1,0 +1,36 @@
+BOTYZA HUBICKU – ODDELENE DORUCENI PRO /SKLAD A /OBJEDNANO
+
+CO JE UPRAVENO
+
+1) Produkty z /objednano (bez StoreStockItem):
+   - zachovano puvodni doruceni na adresu,
+   - zustavaji bezna pole PSC, ulice a mesto,
+   - Packeta / Z-BOX se na teto objednavce vubec nenabizi,
+   - shrnuti ponechava puvodni doruceni 8–12 dni a puvodniho dopravce.
+
+2) Produkty z /sklad (StoreStockItem):
+   - jedina moznost doruceni je Zasilkovna / Z-BOX,
+   - vydejni misto se vybira v checkoutu pred zaplacenim,
+   - zakaznik vyplni jmeno, e-mail a telefon; adresu vydejniho mista doplni server z overeneho vyberu Packety,
+   - v shrnuti se zobrazi doruceni 2–3 pracovni dny,
+   - vybrane misto se ulozi k objednavce.
+
+3) Smiseny kosik:
+   - pokud kosik obsahuje zaroven produkty /sklad i /objednano, checkout objednavku nepusti,
+   - zakaznik dostane zpravu, ze oba typy nabidek je nutne objednat oddelene.
+   - Duvod: jedna objednavka v aktualnim datovem modelu uklada pouze jednu dorucovaci metodu a jedno vydejni misto.
+
+NASAZENI
+- Rozbalte ZIP do korenove slozky Flask projektu a povolte prepsani souboru.
+- Zachovejte cesty app/...
+- V Render Environment ponechte PACKETA_API_KEY (16 znaku). PACKETA_API_PASSWORD neni pro samotny widget potreba.
+- Po nasazeni proveďte:
+    git add .
+    git commit -m "Oddelene doruceni skladu a objednavek"
+    git push
+
+KONTROLA
+- Python syntaxe: OK.
+- Jinja sablona: OK.
+- Packeta JavaScript syntaxe: OK.
+- Plny test proti produkcni databazi, Renderu a realnemu Packeta uctu nebyl proveden.

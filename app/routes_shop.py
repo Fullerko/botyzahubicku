@@ -51,8 +51,8 @@ def _packeta_api_key():
 def _validate_packeta_pickup_point(raw_point):
     """Validate a Packeta Widget selection on the server before saving it to an order."""
     api_key = _packeta_api_key()
-    if not api_key:
-        raise ValueError('Výběr výdejního místa Zásilkovny není momentálně dostupný.')
+    if len(api_key) != 16:
+        raise ValueError('Výběr výdejního místa Zásilkovny není momentálně dostupný. Zkuste to prosím později.')
 
     if isinstance(raw_point, str):
         try:
@@ -1676,7 +1676,7 @@ def checkout():
             shipping_threshold=SHIPPING_FREE_THRESHOLD,
             shipping_label=shipping_label(order.shipping_price),
             shipping_method_label=order.shipping_method,
-            store_stock_order=(order.shipping_method == 'Doprava zdarma'),
+            store_stock_order=bool(order.pickup_point_id or order.pickup_point_carrier_point_id or 'Zásilkovna' in (order.shipping_method or '')),
             stripe_enabled=True,
             checkout_order=order,
             stripe_payment_client_secret=payment_intent.client_secret,
@@ -1691,7 +1691,16 @@ def checkout():
         return redirect(url_for('shop.products'))
 
     coupon_info = session.get('coupon', {})
-    store_stock_order = any(item.get('store_stock_item_id') for item in items)
+    has_store_stock_items = any(item.get('store_stock_item_id') for item in items)
+    has_ordered_items = any(not item.get('store_stock_item_id') for item in items)
+
+    # One order record currently stores a single delivery destination. Do not
+    # silently mix an address shipment with a Packeta pickup-point shipment.
+    if has_store_stock_items and has_ordered_items:
+        flash('Produkty ze sekcí Skladem a Na objednávku je potřeba objednat odděleně. Dokončete prosím jednu objednávku a poté druhou.', 'warning')
+        return redirect(url_for('shop.cart'))
+
+    store_stock_order = has_store_stock_items
 
     if request.method == 'POST':
         payment_choice = (request.form.get('payment_method') or 'qr').strip().lower()
@@ -1702,17 +1711,24 @@ def checkout():
             flash('Online platba kartou momentálně není dostupná. Zvolte prosím QR platbu.', 'warning')
             return redirect(url_for('shop.checkout'))
 
-        shipping_choice = (request.form.get('shipping_choice') or 'address').strip().lower()
+        # Delivery is intentionally split by the catalogue the customer bought
+        # from: /objednano keeps the original address delivery, while /sklad
+        # requires a Packeta pickup point selected before payment.
         packeta_point = None
-        if shipping_choice not in {'address', 'packeta'}:
-            flash('Vyberte prosím platný způsob dopravy.', 'warning')
-            return redirect(url_for('shop.checkout'))
-        if shipping_choice == 'packeta':
+        if store_stock_order:
+            api_key = _packeta_api_key()
+            if len(api_key) != 16:
+                flash('Výběr Z-BOXu momentálně není dostupný. Zkuste to prosím později nebo nás kontaktujte.', 'danger')
+                return redirect(url_for('shop.checkout'))
+            shipping_choice = 'packeta'
             try:
                 packeta_point = _validate_packeta_pickup_point(request.form.get('packeta_point_json', ''))
             except ValueError as exc:
                 flash(str(exc), 'warning')
                 return redirect(url_for('shop.checkout'))
+        else:
+            # Ignore a forged/old Packeta field for ordinary ordered products.
+            shipping_choice = 'address'
 
         affiliate_coupon, stored_coupon_code = _resolve_affiliate_for_order(coupon_info)
         affiliate_partner_name = affiliate_coupon.affiliate_partner.name if affiliate_coupon and affiliate_coupon.affiliate_partner else ''
@@ -1724,12 +1740,11 @@ def checkout():
             customer_name=request.form.get('customer_name', '').strip(),
             email=request.form.get('email', '').strip(),
             phone=request.form.get('phone', '').strip(),
-            street=request.form.get('street', '').strip(),
-            city=request.form.get('city', '').strip(),
-            postal_code=request.form.get('postal_code', '').strip(),
+            street=(packeta_point['street'] if packeta_point else request.form.get('street', '').strip()),
+            city=(packeta_point['city'] if packeta_point else request.form.get('city', '').strip()),
+            postal_code=(packeta_point['zip'] if packeta_point else request.form.get('postal_code', '').strip()),
             shipping_method=(
-                'Zásilkovna – výdejní místo / Z-BOX' if shipping_choice == 'packeta' else
-                ('Doprava zdarma' if store_stock_order else SHIPPING_METHOD_LABEL)
+                'Zásilkovna – výdejní místo / Z-BOX' if store_stock_order else SHIPPING_METHOD_LABEL
             ),
             payment_method=('Stripe – platební karta' if payment_choice == 'stripe' else 'QR kód / bankovní převod'),
             pickup_point_id=(packeta_point['id'] if packeta_point else ''),
@@ -1827,7 +1842,7 @@ def checkout():
         meta_checkout=_meta_cart_payload(items, total),
         shipping_threshold=SHIPPING_FREE_THRESHOLD,
         shipping_label=shipping_label(shipping),
-        shipping_method_label=('Doprava zdarma' if store_stock_order else SHIPPING_METHOD_LABEL),
+        shipping_method_label=('Zásilkovna – výdejní místo / Z-BOX' if store_stock_order else SHIPPING_METHOD_LABEL),
         store_stock_order=store_stock_order,
         stripe_enabled=_stripe_checkout_configured(),
         checkout_order=None,
