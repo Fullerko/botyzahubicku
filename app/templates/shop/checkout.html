@@ -1,6 +1,230 @@
 {% extends 'base.html' %}
 {% block title %}Objednávka | {{ settings.get('site_name', 'BotyZaHubičku') }}{% endblock %}
 {% block content %}
+{% if checkout_order %}
+<section class="container py-5">
+  <div class="row g-5">
+    <div class="col-lg-7">
+      <h1 class="h2 mb-2">Dokončení objednávky</h1>
+      <p class="text-secondary mb-4">Objednávka <strong>{{ checkout_order.order_number }}</strong> je připravena. Dokončete bezpečnou platbu kartou přímo zde na webu.</p>
+
+      <div class="summary-card mb-4">
+        <div class="d-flex align-items-center gap-2 mb-3">
+          <span class="d-inline-flex align-items-center justify-content-center rounded-circle" style="width:42px;height:42px;background:#fff0e8;color:#e95719;">
+            <i class="bi bi-person-check fs-5"></i>
+          </span>
+          <div>
+            <h4 class="mb-0">Dodací údaje</h4>
+            <small class="text-secondary">Údaje již byly uloženy k objednávce.</small>
+          </div>
+        </div>
+        <div class="row g-3">
+          <div class="col-md-6"><label class="form-label">Jméno a příjmení</label><input class="form-control" value="{{ checkout_order.customer_name }}" readonly></div>
+          <div class="col-md-6"><label class="form-label">E-mail</label><input class="form-control" value="{{ checkout_order.email }}" readonly></div>
+          <div class="col-md-6"><label class="form-label">Telefon</label><input class="form-control" value="{{ checkout_order.phone }}" readonly></div>
+          <div class="col-md-6"><label class="form-label">PSČ</label><input class="form-control" value="{{ checkout_order.postal_code }}" readonly></div>
+          <div class="col-12"><label class="form-label">Ulice a číslo</label><input class="form-control" value="{{ checkout_order.street }}" readonly></div>
+          <div class="col-md-6"><label class="form-label">Město</label><input class="form-control" value="{{ checkout_order.city }}" readonly></div>
+          <div class="col-md-6"><label class="form-label">Způsob platby</label><input class="form-control" value="Platební karta online" readonly></div>
+        </div>
+      </div>
+
+      <div class="summary-card">
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <i class="bi bi-shield-lock-fill fs-4" style="color:#e95719;"></i>
+          <h4 class="mb-0">Bezpečná platba kartou</h4>
+        </div>
+        <p class="text-secondary mb-3">Platební údaje zadáte do malého zabezpečeného formuláře, který se otevře přímo nad touto stránkou.</p>
+        <button type="button" class="btn btn-dark rounded-pill px-4" id="openStripeCardModal">
+          <i class="bi bi-credit-card me-2"></i>Otevřít platbu kartou
+        </button>
+        <p class="small text-secondary mt-3 mb-0">Údaje z karty zpracovává přímo Stripe. BotyZaHubičku číslo karty ani CVC nevidí a neukládá.</p>
+      </div>
+    </div>
+
+    <div class="col-lg-5">
+      <div class="summary-card mb-3">
+        <h4>Rekapitulace objednávky</h4>
+        {% for item in checkout_order.items %}
+          <div class="mini-cart-line">
+            <span>{{ item.product_name }} / {{ item.size }} × {{ item.quantity }}</span>
+            <strong>{{ '{:,.0f}'.format(item.unit_price * item.quantity).replace(',', ' ') }} Kč</strong>
+          </div>
+        {% endfor %}
+        <hr>
+        <div class="summary-row"><span>Mezisoučet</span><strong>{{ '{:,.0f}'.format(checkout_order.subtotal).replace(',', ' ') }} Kč</strong></div>
+        {% if checkout_order.discount_amount %}<div class="summary-row"><span>Sleva</span><strong>-{{ '{:,.0f}'.format(checkout_order.discount_amount).replace(',', ' ') }} Kč</strong></div>{% endif %}
+        <div class="summary-row"><span>Doprava</span><strong>{% if checkout_order.shipping_price and checkout_order.shipping_price > 0 %}{{ '{:,.0f}'.format(checkout_order.shipping_price).replace(',', ' ') }} Kč{% else %}Zdarma{% endif %}</strong></div>
+        <div class="summary-row total"><span>Celkem k úhradě</span><strong>{{ '{:,.0f}'.format(checkout_order.total_price).replace(',', ' ') }} Kč</strong></div>
+      </div>
+      <div class="small text-secondary text-center"><i class="bi bi-lock-fill me-1"></i>Zabezpečená platba kartou přes Stripe</div>
+    </div>
+  </div>
+</section>
+
+<div class="bzh-stripe-overlay" id="stripeCardModal" hidden>
+  <button type="button" class="bzh-stripe-backdrop" id="closeStripeBackdrop" aria-label="Zavřít platební okno"></button>
+  <section class="bzh-stripe-dialog" role="dialog" aria-modal="true" aria-labelledby="stripeCardTitle">
+    <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
+      <div>
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <span class="bzh-stripe-icon"><i class="bi bi-shield-lock-fill"></i></span>
+          <span class="small fw-bold text-uppercase" style="letter-spacing:.07em;color:#e95719;">Bezpečná online platba</span>
+        </div>
+        <h2 class="h4 fw-bold mb-1" id="stripeCardTitle">Údaje platební karty</h2>
+        <p class="small text-secondary mb-0">Objednávka {{ checkout_order.order_number }}</p>
+      </div>
+      <button type="button" class="bzh-stripe-close" id="closeStripeModal" aria-label="Zavřít">&times;</button>
+    </div>
+
+    <div class="bzh-stripe-amount">
+      <span>Celkem k úhradě</span>
+      <strong>{{ '{:,.0f}'.format(checkout_order.total_price).replace(',', ' ') }} Kč</strong>
+    </div>
+
+    <form id="stripePaymentForm">
+      <div id="stripePaymentElement" class="bzh-stripe-element">
+        <div class="text-secondary small py-3"><span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Načítám zabezpečené zadání karty…</div>
+      </div>
+      <div id="stripePaymentError" class="alert alert-danger py-2 small d-none" role="alert" aria-live="polite"></div>
+      <button type="submit" class="btn bzh-stripe-pay-btn w-100 mt-3" id="stripePayButton" disabled>
+        Zaplatit {{ '{:,.0f}'.format(checkout_order.total_price).replace(',', ' ') }} Kč
+      </button>
+    </form>
+
+    <div class="d-flex justify-content-center align-items-center gap-2 text-secondary small mt-3">
+      <i class="bi bi-lock-fill"></i><span>Údaje karty zpracovává Stripe. Neukládáme je.</span>
+    </div>
+    <button type="button" class="btn btn-link text-secondary text-decoration-none w-100 mt-2" id="closeStripeText">Teď ne, vrátit se k objednávce</button>
+  </section>
+</div>
+
+<style>
+.bzh-stripe-overlay[hidden]{display:none!important}
+.bzh-stripe-overlay{position:fixed;inset:0;z-index:2050;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(17,24,39,.58);backdrop-filter:blur(5px)}
+.bzh-stripe-backdrop{position:absolute;inset:0;border:0;background:transparent;cursor:default}
+.bzh-stripe-dialog{position:relative;z-index:1;width:min(100%,490px);max-height:calc(100vh - 36px);overflow-y:auto;background:#fff;border:1px solid rgba(15,23,42,.08);border-radius:22px;padding:24px;box-shadow:0 24px 80px rgba(0,0,0,.24);animation:bzhStripeIn .18s ease-out}
+.bzh-stripe-icon{width:38px;height:38px;display:inline-flex;align-items:center;justify-content:center;border-radius:12px;background:#fff0e8;color:#e95719;font-size:18px}
+.bzh-stripe-close{width:34px;height:34px;flex:0 0 34px;border:0;border-radius:50%;background:#f3f4f6;color:#4b5563;font-size:25px;line-height:1;display:flex;align-items:center;justify-content:center}
+.bzh-stripe-amount{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;margin-bottom:18px;border:1px solid #f0e2db;border-radius:13px;background:#fffaf7}
+.bzh-stripe-amount span{color:#6b7280;font-size:13px}.bzh-stripe-amount strong{font-size:20px;color:#171717}
+.bzh-stripe-element{min-height:84px}
+.bzh-stripe-pay-btn{background:#e95719;border:1px solid #e95719;color:#fff;font-weight:700;border-radius:13px;padding:13px 18px;box-shadow:0 7px 18px rgba(233,87,25,.18)}
+.bzh-stripe-pay-btn:hover,.bzh-stripe-pay-btn:focus{background:#ce4812;border-color:#ce4812;color:#fff}
+.bzh-stripe-pay-btn:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}
+@keyframes bzhStripeIn{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:translateY(0) scale(1)}}
+@media(max-width:575px){.bzh-stripe-overlay{padding:10px}.bzh-stripe-dialog{padding:19px;border-radius:18px;max-height:calc(100vh - 20px)}}
+</style>
+<script src="https://js.stripe.com/v3/"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const overlay = document.getElementById('stripeCardModal');
+  const openButton = document.getElementById('openStripeCardModal');
+  const closeButtons = [document.getElementById('closeStripeBackdrop'), document.getElementById('closeStripeModal'), document.getElementById('closeStripeText')];
+  const payForm = document.getElementById('stripePaymentForm');
+  const payButton = document.getElementById('stripePayButton');
+  const errorBox = document.getElementById('stripePaymentError');
+  const clientSecret = {{ stripe_payment_client_secret|tojson }};
+  const publishableKey = {{ stripe_publishable_key|tojson }};
+  const successUrl = {{ stripe_success_url|tojson }};
+  let stripeElements = null;
+  let paymentElementMounted = false;
+
+  function openModal() {
+    overlay.hidden = false;
+    document.body.style.overflow = 'hidden';
+    if (openButton) openButton.setAttribute('aria-expanded', 'true');
+  }
+  function closeModal() {
+    overlay.hidden = true;
+    document.body.style.overflow = '';
+    if (openButton) openButton.setAttribute('aria-expanded', 'false');
+  }
+  openButton.addEventListener('click', openModal);
+  closeButtons.forEach(function (button) { if (button) button.addEventListener('click', closeModal); });
+  document.addEventListener('keydown', function (event) { if (event.key === 'Escape' && !overlay.hidden) closeModal(); });
+
+  // Open the compact card form automatically after the checkout form created the order.
+  openModal();
+
+  try {
+    if (!window.Stripe) throw new Error('Stripe.js se nepodařilo načíst. Obnovte prosím stránku.');
+    if (!publishableKey || !clientSecret) throw new Error('Chybí nastavení online platby.');
+
+    const stripe = Stripe(publishableKey, {locale: 'cs'});
+    stripeElements = stripe.elements({
+      clientSecret: clientSecret,
+      locale: 'cs',
+      appearance: {
+        theme: 'stripe',
+        variables: {
+          colorPrimary: '#e95719',
+          colorBackground: '#ffffff',
+          colorText: '#202124',
+          colorDanger: '#dc3545',
+          fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          borderRadius: '11px',
+          spacingUnit: '4px'
+        },
+        rules: {
+          '.Input': {border: '1px solid #dfe3e8', boxShadow: 'none'},
+          '.Input:focus': {border: '1px solid #e95719', boxShadow: '0 0 0 2px rgba(233,87,25,.12)'},
+          '.Label': {fontWeight: '600'}
+        }
+      }
+    });
+    const paymentElement = stripeElements.create('payment', {layout: 'tabs'});
+    paymentElement.mount('#stripePaymentElement');
+    paymentElement.on('ready', function () {
+      paymentElementMounted = true;
+      payButton.disabled = false;
+    });
+
+    payForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (!paymentElementMounted || payButton.disabled) return;
+      payButton.disabled = true;
+      payButton.textContent = 'Ověřuji platbu…';
+      errorBox.classList.add('d-none');
+      errorBox.textContent = '';
+
+      try {
+        const result = await stripe.confirmPayment({
+          elements: stripeElements,
+          confirmParams: {return_url: successUrl},
+          redirect: 'if_required'
+        });
+        if (result.error) {
+          errorBox.textContent = result.error.message || 'Platbu se nepodařilo dokončit. Zkontrolujte údaje karty.';
+          errorBox.classList.remove('d-none');
+          payButton.disabled = false;
+          payButton.textContent = 'Zaplatit {{ '{:,.0f}'.format(checkout_order.total_price).replace(',', ' ') }} Kč';
+          return;
+        }
+        if (result.paymentIntent && result.paymentIntent.status === 'succeeded') {
+          payButton.textContent = 'Platba přijata, přesměrovávám…';
+          window.location.assign(successUrl + '?stripe=success');
+          return;
+        }
+        payButton.textContent = 'Platba se zpracovává…';
+        window.location.assign(successUrl + '?stripe=processing');
+      } catch (error) {
+        console.error('Stripe Payment Element confirmation failed:', error);
+        errorBox.textContent = 'Platbu se nepodařilo dokončit. Zkuste to prosím znovu.';
+        errorBox.classList.remove('d-none');
+        payButton.disabled = false;
+        payButton.textContent = 'Zaplatit {{ '{:,.0f}'.format(checkout_order.total_price).replace(',', ' ') }} Kč';
+      }
+    });
+  } catch (error) {
+    console.error('Stripe Payment Element could not be initialized:', error);
+    errorBox.textContent = error.message || 'Platební formulář se nepodařilo načíst.';
+    errorBox.classList.remove('d-none');
+  }
+});
+</script>
+
+{% else %}
 <section class="container py-5">
   <div class="row g-5">
     <div class="col-lg-7">
@@ -27,7 +251,7 @@
               <div class="col-md-6">
                 <label class="border rounded-4 p-3 w-100 h-100 d-flex gap-2 align-items-start" for="paymentStripe">
                   <input class="form-check-input mt-1" type="radio" name="payment_method" id="paymentStripe" value="stripe">
-                  <span><strong>Platební karta online</strong><small class="d-block text-secondary">Bezpečná platba přes Stripe.</small></span>
+                  <span><strong>Platební karta online</strong><small class="d-block text-secondary">Formulář karty se otevře přímo zde na webu.</small></span>
                 </label>
               </div>
               {% endif %}
@@ -35,7 +259,7 @@
           </div>
           <div class="col-12"><label class="form-label">Poznámka</label><textarea class="form-control" name="note" rows="4" placeholder="Poznámka k objednávce"></textarea></div>
         </div>
-        <button class="btn btn-dark btn-lg rounded-pill mt-4">Vytvořit objednávku</button>
+        <button class="btn btn-dark btn-lg rounded-pill mt-4" id="checkoutSubmitButton">Vytvořit objednávku</button>
       </form>
     </div>
     <div class="col-lg-5">
@@ -47,7 +271,7 @@
         <div class="small text-secondary mt-2">Doprava je zdarma ke každé objednávce – bez podmínek a bez minimální hodnoty nákupu.</div>
         <div class="summary-row"><span>Platba</span><strong id="paymentSummaryLabel">QR kódem / převodem</strong></div>
         <div class="small text-secondary mt-3" id="qrPaymentDetails">Bankovní účet: {{ bank_account }}<br>IBAN: {{ bank_iban }}</div>
-        {% if stripe_enabled %}<div class="small text-secondary mt-3 d-none" id="stripePaymentDetails">Bezpečný platební formulář se zobrazí přímo na webu BotyZaHubičku.</div>{% endif %}
+        {% if stripe_enabled %}<div class="small text-secondary mt-3 d-none" id="stripePaymentDetails">Po vytvoření objednávky se na této stránce otevře malé zabezpečené okno pro zadání karty.</div>{% endif %}
       </div>
       <div class="summary-card">
         <h4>Rekapitulace</h4>
@@ -69,22 +293,24 @@ document.addEventListener('DOMContentLoaded', function () {
   const label = document.getElementById('paymentSummaryLabel');
   const qrDetails = document.getElementById('qrPaymentDetails');
   const stripeDetails = document.getElementById('stripePaymentDetails');
+  const submitButton = document.getElementById('checkoutSubmitButton');
   function updatePaymentChoice() {
     const useStripe = !!(stripe && stripe.checked);
     if (label) label.textContent = useStripe ? 'Platební karta online (Stripe)' : 'QR kódem / převodem';
     if (qrDetails) qrDetails.classList.toggle('d-none', useStripe);
     if (stripeDetails) stripeDetails.classList.toggle('d-none', !useStripe);
+    if (submitButton) submitButton.textContent = useStripe ? 'Pokračovat k platbě kartou' : 'Vytvořit objednávku';
   }
   if (qr) qr.addEventListener('change', updatePaymentChoice);
   if (stripe) stripe.addEventListener('change', updatePaymentChoice);
   updatePaymentChoice();
 });
 </script>
+{% endif %}
 {% endblock %}
 
-
 {% block tracking %}
-{% if meta_checkout %}
+{% if meta_checkout and not checkout_order %}
 <script>
   if (typeof fbq === 'function') {
     fbq('track', 'InitiateCheckout', {{ meta_checkout|tojson }});

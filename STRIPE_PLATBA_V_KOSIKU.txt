@@ -1,0 +1,47 @@
+BOTYZA HUBICKU – STRIPE PAYMENT ELEMENT PŘÍMO V OBJEDNÁVCE
+
+CO SE MĚNÍ
+- Zákazník zůstává na stránce /checkout.
+- Po výběru „Platební karta online“ a odeslání objednávky se nad stejnou stránkou otevře malé modální okno s platebním polem Stripe Payment Element.
+- Formulář používá PaymentIntent, nikoliv Stripe Checkout Session.
+- Údaje z karty zpracovává Stripe.js; Flask aplikace je nepřijímá ani neukládá.
+- Objednávka se po zaplacení označí jako zaplacená přes ověřený webhook.
+- Stávající QR platba zůstává zachována.
+
+NASAZENÍ
+1. Rozbalte ZIP do hlavní složky projektu a potvrďte přepsání těchto dvou souborů:
+   app/routes_shop.py
+   app/templates/shop/checkout.html
+2. Zachovejte stávající Render proměnné:
+   STRIPE_SECRET_KEY
+   STRIPE_PUBLISHABLE_KEY
+   STRIPE_WEBHOOK_SECRET
+3. V Renderu nechte aplikaci znovu nasadit.
+
+WEBHOOK – NUTNÁ ÚPRAVA V EXISTUJÍCÍM ENDPOINTU
+V Stripe Dashboardu otevřete svůj stávající webhook pro:
+https://botyzahubicku.cz/stripe/webhook
+
+Přidejte události:
+- payment_intent.succeeded  (POVINNÁ – potvrzuje úspěšnou platbu)
+- payment_intent.payment_failed (doporučená – pro evidenci neúspěšných pokusů)
+
+Ponechte i dříve nastavené události checkout.session.completed a
+checkout.session.async_payment_succeeded kvůli případným starším objednávkám.
+Signing secret webhooku se nemění, endpoint ani jeho URL nevytvářejte znovu.
+
+KLÍČE
+Pokud používáte omezený klíč rk_live_..., musí mít oprávnění pro čtení a vytváření
+PaymentIntents. Standardní ostrý Secret Key sk_live_... má potřebná oprávnění
+bez dalšího nastavování. Tajné klíče nikdy nevkládejte do GitHubu ani do šablon.
+
+KONTROLA PO NASAZENÍ
+1. Na webu vytvořte objednávku s metodou „Platební karta online“.
+2. Ověřte, že zůstanete na /checkout a otevře se malé platební okno.
+3. Ve Stripe Workbench ověřte vytvoření PaymentIntent.
+4. Po zaplacení musí webhook payment_intent.succeeded vrátit HTTP 200 a objednávka
+   se v administraci musí označit jako zaplacená.
+
+UPOZORNĚNÍ
+Tento ZIP mění pouze checkout a Stripe platební tok. Neobsahuje žádné Stripe klíče.
+Ostrou platbu provádějte až po ověření, že se platební formulář načítá správně.

@@ -457,8 +457,8 @@ def _stripe_checkout_configured():
     )
 
 
-def _create_stripe_checkout_session(order):
-    """Create an embedded Stripe Checkout session for an already validated order."""
+def _create_stripe_payment_intent(order, retry_token=None):
+    """Create a card-only PaymentIntent for an order; card details stay in Stripe.js."""
     import stripe
 
     secret_key = (os.environ.get('STRIPE_SECRET_KEY') or '').strip()
@@ -468,48 +468,61 @@ def _create_stripe_checkout_session(order):
     stripe.api_key = secret_key
     amount_minor = int(round(float(order.total_price or 0) * 100))
     if amount_minor <= 0:
-        raise ValueError('Order total must be greater than zero for Stripe Checkout')
+        raise ValueError('Order total must be greater than zero for Stripe Payment Element')
 
-    order_url = url_for('shop.order_success', order_number=order.order_number, _external=True)
-    checkout_session = stripe.checkout.Session.create(
-        # The account currently uses Stripe API 2026-12-16.endive. In this API
-        # version the embedded Checkout mode is named "embedded_page".
-        ui_mode='embedded_page',
-        mode='payment',
-        # The new API uses allowed_payment_method_types, not payment_method_types.
+    metadata = {
+        'order_id': str(order.id),
+        'order_number': order.order_number,
+    }
+    # The current Stripe API version supports allowed_payment_method_types on
+    # PaymentIntents. This limits the embedded Payment Element to card payments.
+    idempotency_key = f'bzh-order-{order.id}-payment-intent'
+    if retry_token:
+        idempotency_key += f'-{retry_token}'
+
+    intent = stripe.PaymentIntent.create(
+        amount=amount_minor,
+        currency='czk',
         allowed_payment_method_types=['card'],
-        line_items=[{
-            'price_data': {
-                'currency': 'czk',
-                'product_data': {
-                    'name': f'Objednávka {order.order_number} – BotyZaHubičku',
-                    'description': 'Platba objednávky na botyzahubicku.cz',
-                },
-                'unit_amount': amount_minor,
-            },
-            'quantity': 1,
-        }],
-        customer_email=order.email,
-        client_reference_id=str(order.id),
-        metadata={
-            'order_id': str(order.id),
-            'order_number': order.order_number,
-        },
-        payment_intent_data={
-            'metadata': {
-                'order_id': str(order.id),
-                'order_number': order.order_number,
-            }
-        },
-        # For cards, keep the customer on the embedded page when possible.
-        # Redirect-based authentication returns to this same-site URL.
-        redirect_on_completion='if_required',
-        return_url=order_url + '?stripe=success&session_id={CHECKOUT_SESSION_ID}',
-        locale='cs',
+        description=f'Objednávka {order.order_number} – BotyZaHubičku',
+        receipt_email=order.email or None,
+        metadata=metadata,
+        idempotency_key=idempotency_key,
     )
-    order.stripe_checkout_session_id = checkout_session.id
+    order.stripe_payment_intent_id = intent.id
     db.session.flush()
-    return checkout_session
+    return intent
+
+
+def _get_or_create_stripe_payment_intent(order):
+    """Reuse a pending PaymentIntent; create a replacement only if it was canceled."""
+    import stripe
+
+    secret_key = (os.environ.get('STRIPE_SECRET_KEY') or '').strip()
+    if not secret_key:
+        raise RuntimeError('Stripe secret key is not configured')
+    stripe.api_key = secret_key
+
+    expected_amount = int(round(float(order.total_price or 0) * 100))
+    if order.stripe_payment_intent_id:
+        try:
+            intent = stripe.PaymentIntent.retrieve(order.stripe_payment_intent_id)
+            if int(getattr(intent, 'amount', 0) or 0) != expected_amount:
+                raise RuntimeError('Stored Stripe PaymentIntent amount does not match the order total')
+            if getattr(intent, 'status', '') != 'canceled':
+                return intent
+        except Exception as exc:
+            if exc.__class__.__name__ not in {'InvalidRequestError', 'StripeInvalidRequestError'}:
+                raise
+            current_app.logger.warning(
+                'Stored Stripe PaymentIntent %s could not be retrieved for order %s; creating a replacement',
+                order.stripe_payment_intent_id, order.order_number
+            )
+
+    retry_token = None
+    if order.stripe_payment_intent_id:
+        retry_token = ''.join(random.choices(string.ascii_lowercase + string.digits, k=10))
+    return _create_stripe_payment_intent(order, retry_token=retry_token)
 
 
 def _finalize_paid_order(order):
@@ -1545,6 +1558,56 @@ def remove_coupon():
 
 @shop_bp.route('/checkout', methods=['GET', 'POST'])
 def checkout():
+    # Payment mode is rendered on this same checkout page. The Payment Element
+    # appears in a compact modal; the customer never visits a separate Stripe page.
+    payment_order_number = (request.args.get('payment') or '').strip()
+    if request.method == 'GET' and payment_order_number:
+        order = Order.query.filter_by(order_number=payment_order_number).first_or_404()
+        if not str(order.payment_method or '').lower().startswith('stripe'):
+            abort(404)
+        if order.payment_status == 'paid' or order.status == 'Zaplaceno':
+            return redirect(url_for('shop.order_success', order_number=order.order_number))
+        if not _stripe_checkout_configured():
+            flash('Online platba kartou momentálně není dostupná. Kontaktujte nás prosím.', 'warning')
+            return redirect(url_for('shop.order_success', order_number=order.order_number))
+
+        try:
+            payment_intent = _get_or_create_stripe_payment_intent(order)
+            if getattr(payment_intent, 'status', '') == 'succeeded':
+                return redirect(url_for('shop.order_success', order_number=order.order_number))
+            if not getattr(payment_intent, 'client_secret', None):
+                raise RuntimeError('Stripe did not return a PaymentIntent client secret')
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception(
+                'Could not load Stripe Payment Element for order %s', order.order_number
+            )
+            flash('Platební formulář se nepodařilo načíst. Zkuste to prosím znovu.', 'danger')
+            return redirect(url_for('shop.order_success', order_number=order.order_number))
+
+        return render_template(
+            'shop/checkout.html',
+            items=[],
+            subtotal=order.subtotal,
+            shipping=order.shipping_price,
+            discount_amount=order.discount_amount or 0,
+            total=order.total_price,
+            coupon_info={},
+            bank_account=setting('bank_account', ''),
+            bank_iban=setting('bank_iban', ''),
+            meta_checkout=None,
+            shipping_threshold=SHIPPING_FREE_THRESHOLD,
+            shipping_label=shipping_label(order.shipping_price),
+            shipping_method_label=order.shipping_method,
+            store_stock_order=(order.shipping_method == 'Doprava zdarma'),
+            stripe_enabled=True,
+            checkout_order=order,
+            stripe_payment_client_secret=payment_intent.client_secret,
+            stripe_publishable_key=(os.environ.get('STRIPE_PUBLISHABLE_KEY') or '').strip(),
+            stripe_success_url=url_for('shop.order_success', order_number=order.order_number, _external=True),
+        )
+
     items, subtotal, shipping, discount_amount, total = cart_detail()
     if not items:
         flash('Košík je prázdný.', 'warning')
@@ -1626,13 +1689,14 @@ def checkout():
                 unit_price=(stock_item.display_price if stock_item_id else product.price),
                 color=item.get('color', ''),
             ))
-        stripe_checkout = None
+
+        stripe_payment_intent = None
         if payment_choice == 'stripe':
             try:
-                stripe_checkout = _create_stripe_checkout_session(order)
+                stripe_payment_intent = _create_stripe_payment_intent(order)
             except Exception:
                 db.session.rollback()
-                current_app.logger.exception('Could not create Stripe Checkout session for a new order')
+                current_app.logger.exception('Could not create Stripe PaymentIntent for a new order')
                 flash('Platební bránu se nepodařilo otevřít. Zkuste to prosím znovu, případně zvolte QR platbu.', 'danger')
                 return redirect(url_for('shop.checkout'))
 
@@ -1642,11 +1706,10 @@ def checkout():
         session['meta_purchase_order_number'] = order.order_number
         session['cart'] = {}
         session.pop('coupon', None)
+        if stripe_payment_intent is not None:
+            session['stripe_pending_order'] = order.order_number
+            return redirect(url_for('shop.checkout', payment=order.order_number))
         flash(f'Objednávka {order.order_number} byla úspěšně vytvořena.', 'success')
-        if stripe_checkout is not None:
-            # Keep the customer on botyzahubicku.cz. The following page mounts
-            # Stripe Embedded Checkout inside our own layout.
-            return redirect(url_for('shop.stripe_pay_order', order_number=order.order_number))
         return redirect(url_for('shop.order_success', order_number=order.order_number))
 
     return render_template(
@@ -1665,13 +1728,16 @@ def checkout():
         shipping_method_label=('Doprava zdarma' if store_stock_order else SHIPPING_METHOD_LABEL),
         store_stock_order=store_stock_order,
         stripe_enabled=_stripe_checkout_configured(),
+        checkout_order=None,
+        stripe_payment_client_secret=None,
+        stripe_publishable_key=(os.environ.get('STRIPE_PUBLISHABLE_KEY') or '').strip(),
+        stripe_success_url=None,
     )
-
 
 
 @shop_bp.route('/stripe/webhook', methods=['POST'])
 def stripe_webhook():
-    """Verify Stripe's signature and mark a matching order paid."""
+    """Verify Stripe signatures and finalize Checkout Session or PaymentIntent payments."""
     import stripe
 
     endpoint_secret = (os.environ.get('STRIPE_WEBHOOK_SECRET') or '').strip()
@@ -1686,19 +1752,63 @@ def stripe_webhook():
     except ValueError:
         return jsonify({'ok': False, 'error': 'invalid payload'}), 400
     except Exception as exc:
-        # Stripe's Python SDK has exposed this exception through different
-        # namespaces across releases; check the concrete class name instead
-        # of relying on one SDK-specific import path.
         if exc.__class__.__name__ == 'SignatureVerificationError':
             return jsonify({'ok': False, 'error': 'invalid signature'}), 400
         current_app.logger.exception('Unexpected Stripe webhook verification error')
         return jsonify({'ok': False, 'error': 'webhook verification failed'}), 400
 
     event_type = event.get('type')
+    stripe_object = event['data']['object']
+
+    # New inline card form: Payment Element confirms a PaymentIntent.
+    if event_type == 'payment_intent.succeeded':
+        metadata = stripe_object.get('metadata') or {}
+        order_id = metadata.get('order_id')
+        try:
+            order_id = int(order_id)
+        except (TypeError, ValueError):
+            current_app.logger.error('Stripe PaymentIntent missing valid order_id: %s', stripe_object.get('id'))
+            return jsonify({'ok': False, 'error': 'order metadata missing'}), 400
+
+        order = Order.query.filter_by(id=order_id).first()
+        if not order:
+            current_app.logger.error('Stripe webhook could not find order id=%s', order_id)
+            return jsonify({'ok': False, 'error': 'order not found'}), 404
+        if not str(order.payment_method or '').lower().startswith('stripe'):
+            current_app.logger.error('Stripe PaymentIntent sent for non-Stripe order %s', order.order_number)
+            return jsonify({'ok': False, 'error': 'wrong payment method'}), 400
+        if order.stripe_payment_intent_id and stripe_object.get('id') != order.stripe_payment_intent_id:
+            current_app.logger.warning('Ignoring outdated Stripe PaymentIntent for order %s', order.order_number)
+            return jsonify({'ok': True, 'ignored': 'outdated payment intent'}), 200
+
+        expected_amount = int(round(float(order.total_price or 0) * 100))
+        actual_amount = int(stripe_object.get('amount_received') or stripe_object.get('amount') or 0)
+        actual_currency = (stripe_object.get('currency') or '').lower()
+        if stripe_object.get('status') != 'succeeded' or actual_amount != expected_amount or actual_currency != 'czk':
+            current_app.logger.error(
+                'Stripe PaymentIntent amount/status mismatch for %s: status=%s amount=%s %s expected=%s czk',
+                order.order_number, stripe_object.get('status'), actual_amount, actual_currency, expected_amount
+            )
+            return jsonify({'ok': False, 'error': 'amount/status mismatch'}), 400
+
+        order.stripe_payment_intent_id = stripe_object.get('id') or order.stripe_payment_intent_id
+        db.session.commit()
+        _finalize_paid_order(order)
+        return jsonify({'ok': True, 'order_number': order.order_number}), 200
+
+    if event_type == 'payment_intent.payment_failed':
+        metadata = stripe_object.get('metadata') or {}
+        current_app.logger.info(
+            'Stripe card payment failed for order %s (PaymentIntent %s)',
+            metadata.get('order_number') or metadata.get('order_id'), stripe_object.get('id')
+        )
+        return jsonify({'ok': True, 'payment_failed': True}), 200
+
+    # Keep support for older Checkout Session payments already created before migration.
     if event_type not in {'checkout.session.completed', 'checkout.session.async_payment_succeeded'}:
         return jsonify({'ok': True, 'ignored': event_type}), 200
 
-    checkout = event['data']['object']
+    checkout = stripe_object
     if checkout.get('payment_status') != 'paid':
         return jsonify({'ok': True, 'payment_not_complete': True}), 200
 
@@ -1714,8 +1824,6 @@ def stripe_webhook():
     if not order:
         current_app.logger.error('Stripe webhook could not find order id=%s', order_id)
         return jsonify({'ok': False, 'error': 'order not found'}), 404
-
-    # Do not let a Checkout session pay another order or alter a non-Stripe order.
     if not str(order.payment_method or '').lower().startswith('stripe'):
         current_app.logger.error('Stripe session sent for non-Stripe order %s', order.order_number)
         return jsonify({'ok': False, 'error': 'wrong payment method'}), 400
@@ -1744,70 +1852,14 @@ def stripe_webhook():
 
 @shop_bp.route('/platba/stripe/<order_number>')
 def stripe_pay_order(order_number):
-    """Render Stripe Embedded Checkout inside a BotyZaHubicku page."""
+    """Retry a pending card payment on the original checkout page."""
     order = Order.query.filter_by(order_number=order_number).first_or_404()
     if order.payment_status == 'paid' or order.status == 'Zaplaceno':
         return redirect(url_for('shop.order_success', order_number=order.order_number))
     if not str(order.payment_method or '').lower().startswith('stripe'):
         abort(404)
-    if not _stripe_checkout_configured():
-        flash('Online platba kartou momentálně není dostupná. Kontaktujte nás prosím.', 'warning')
-        return redirect(url_for('shop.order_success', order_number=order.order_number))
+    return redirect(url_for('shop.checkout', payment=order.order_number))
 
-    import stripe
-    stripe.api_key = (os.environ.get('STRIPE_SECRET_KEY') or '').strip()
-    checkout_session = None
-
-    try:
-        # Reuse an existing open embedded session to avoid creating duplicate
-        # payment sessions when the customer refreshes the payment page.
-        if order.stripe_checkout_session_id:
-            try:
-                existing_session = stripe.checkout.Session.retrieve(order.stripe_checkout_session_id)
-                existing_status = getattr(existing_session, 'status', None)
-                existing_ui_mode = getattr(existing_session, 'ui_mode', None)
-                existing_client_secret = getattr(existing_session, 'client_secret', None)
-
-                if (existing_status == 'open'
-                        and existing_ui_mode == 'embedded_page'
-                        and existing_client_secret):
-                    checkout_session = existing_session
-                elif existing_status == 'open':
-                    # If the order has an older hosted Checkout Session, expire
-                    # it before creating the embedded replacement.
-                    stripe.checkout.Session.expire(order.stripe_checkout_session_id)
-                elif existing_status == 'complete':
-                    return redirect(url_for('shop.order_success', order_number=order.order_number))
-            except Exception as retrieve_error:
-                # A stale/missing session ID can be replaced by a fresh session.
-                # Check the class name for compatibility across Stripe SDK releases.
-                if retrieve_error.__class__.__name__ not in {'InvalidRequestError', 'StripeInvalidRequestError'}:
-                    raise
-                current_app.logger.warning(
-                    'Stored Stripe Checkout session %s could not be retrieved; creating a replacement for order %s',
-                    order.stripe_checkout_session_id, order.order_number
-                )
-
-        if checkout_session is None:
-            checkout_session = _create_stripe_checkout_session(order)
-            db.session.commit()
-
-        client_secret = getattr(checkout_session, 'client_secret', None)
-        if not client_secret:
-            raise RuntimeError('Stripe did not return a client secret for the embedded Checkout session')
-
-        return render_template(
-            'shop/stripe_payment.html',
-            order=order,
-            stripe_publishable_key=(os.environ.get('STRIPE_PUBLISHABLE_KEY') or '').strip(),
-            stripe_client_secret=client_secret,
-            order_success_url=url_for('shop.order_success', order_number=order.order_number),
-        )
-    except Exception:
-        db.session.rollback()
-        current_app.logger.exception('Could not render embedded Stripe Checkout for order %s', order.order_number)
-        flash('Nepodařilo se načíst zabezpečený platební formulář. Zkuste to prosím znovu.', 'danger')
-        return redirect(url_for('shop.order_success', order_number=order.order_number))
 
 @shop_bp.route('/objednavka/<order_number>')
 def order_success(order_number):
