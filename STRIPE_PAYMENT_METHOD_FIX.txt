@@ -1,9 +1,13 @@
-OPRAVA STRIPE payment_method_types
+OPRAVA STRIPE payment methods – V3
 
-Stripe API verze 2026-09-30.endive a novější odmítají parametr payment_method_types při vytváření Checkout Session.
-V app/routes_shop.py byl tento parametr odstraněn. Stripe nově vybírá platební metody podle nastavení Dashboardu.
+Požadavek už neposílá zastaralý parametr payment_method_types.
+Pro Checkout Session používá jeho náhradu allowed_payment_method_types=['card'],
+takže zákazníkovi nabídne pouze kartu.
 
-Před testem: v Stripe (TEST mode) otevři https://dashboard.stripe.com/settings/payment_methods a zapni Cards.
-Pokud chceš pouze platby kartou, vypni další platební metody, které nechceš nabízet.
+DŮLEŽITÉ – testování:
+- STRIPE_SECRET_KEY musí začínat sk_test_ (nebo rk_test_ pro testovací restricted key).
+- STRIPE_WEBHOOK_SECRET musí být whsec_ z webhook endpointu vytvořeného v TEST režimu.
+- rk_live_ / sk_live_ znamená ostrý režim. S testovací kartou v ostrém režimu netestuj.
+- Tajné klíče nikdy nedávej do kódu ani GitHubu; patří do Render Environment.
 
-Přepiš soubory ze ZIPu v projektu, commitni a pushni. Poté zopakuj testovací objednávku.
+Ve Stripe Test mode zapni Cards a použij odpovídající testovací webhook.

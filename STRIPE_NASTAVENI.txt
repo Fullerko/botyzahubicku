@@ -50,3 +50,6 @@ Poznámka k ověření
 ------------------
 Kódová syntaxe a šablony byly zkontrolovány. Kompletní transakční test vyžaduje
 Stripe účet, nastavený webhook a testovací klíče v Renderu.
+
+
+DŮLEŽITÉ: Při testování musí STRIPE_SECRET_KEY začínat sk_test_ (nebo rk_test_) a STRIPE_WEBHOOK_SECRET musí pocházet z webhooku v TEST režimu. Klíče rk_live_/sk_live_ posílají požadavky do ostrého režimu.

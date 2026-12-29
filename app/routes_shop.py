@@ -472,9 +472,10 @@ def _create_stripe_checkout_session(order):
     order_url = url_for('shop.order_success', order_number=order.order_number, _external=True)
     checkout_session = stripe.checkout.Session.create(
         mode='payment',
-        # Stripe API versions 2026-09-30.endive and newer reject
-        # payment_method_types on Checkout Session creation. Payment methods
-        # are managed in the Stripe Dashboard instead.
+        # Stripe API 2026-09-30.endive and newer no longer accept
+        # payment_method_types when creating Checkout Sessions.
+        # Use the replacement allow-list to offer card payments only.
+        allowed_payment_method_types=['card'],
         line_items=[{
             'price_data': {
                 'currency': 'czk',
