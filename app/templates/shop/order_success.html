@@ -20,6 +20,13 @@
           <div class="summary-row"><span>Způsob platby</span><strong>Platební karta přes Stripe</strong></div>
         {% endif %}
         <div class="summary-row"><span>Doručení</span><strong>{{ order.shipping_method }}</strong></div>
+        {% if order.pickup_point_id or order.pickup_point_carrier_point_id %}
+        <div class="border rounded-3 p-3 mt-3">
+          <div class="fw-semibold mb-1"><i class="bi bi-geo-alt-fill me-1" style="color:#e95719"></i>Vybrané výdejní místo</div>
+          <div>{{ order.pickup_point_name }}</div>
+          <div class="small text-secondary">{{ order.pickup_point_street }}{% if order.pickup_point_city %}, {{ order.pickup_point_city }}{% endif %}{% if order.pickup_point_zip %}, {{ order.pickup_point_zip }}{% endif %}</div>
+        </div>
+        {% endif %}
         <div class="summary-row"><span>Doprava</span><strong>{% if order.shipping_price and order.shipping_price > 0 %}{{ '{:,.0f}'.format(order.shipping_price).replace(',', ' ') }} Kč{% else %}Zdarma{% endif %}</strong></div>
       </div>
       <div class="col-lg-6">

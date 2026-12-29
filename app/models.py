@@ -241,6 +241,18 @@ class Order(db.Model):
     stripe_checkout_session_id = db.Column(db.String(255), nullable=True, index=True)
     stripe_payment_intent_id = db.Column(db.String(255), nullable=True)
 
+    # Packeta pickup-point data selected by the customer during checkout.
+    pickup_point_id = db.Column(db.String(100), default='')
+    pickup_point_name = db.Column(db.String(255), default='')
+    pickup_point_street = db.Column(db.String(255), default='')
+    pickup_point_city = db.Column(db.String(120), default='')
+    pickup_point_zip = db.Column(db.String(30), default='')
+    pickup_point_country = db.Column(db.String(2), default='')
+    pickup_point_group = db.Column(db.String(40), default='')
+    pickup_point_type = db.Column(db.String(20), default='')
+    pickup_point_carrier_id = db.Column(db.String(80), default='')
+    pickup_point_carrier_point_id = db.Column(db.String(120), default='')
+
     coupon_code = db.Column(db.String(40), default='')
     coupon_id = db.Column(db.Integer, db.ForeignKey('coupon.id'), nullable=True)
     affiliate_partner_name = db.Column(db.String(120), default='')

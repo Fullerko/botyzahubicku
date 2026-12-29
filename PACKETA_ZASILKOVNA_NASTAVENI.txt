@@ -1,0 +1,18 @@
+PACKETA / ZÁSILKOVNA – NASTAVENÍ
+
+1) V Render → Environment přidejte: 
+   PACKETA_API_KEY = 16znakový API klíč z Packeta klientské sekce → Podpora klientů.
+   PACKETA_API_PASSWORD = nové API heslo (pouze pokud chcete později vytvářet zásilky/štítky přes server).
+
+2) API KLÍČ a API HESLO NEJSOU ZAMĚNITELNÉ. Widget používá výhradně API KLÍČ.
+   API HESLO nikdy nevkládejte do HTML/JavaScriptu, GitHubu ani ZIP souborů.
+
+3) Protože API heslo bylo vloženo do chatu, považujte ho za kompromitované a v Packeta klientské sekci ho zneplatněte / vygenerujte nové. Novou hodnotu vložte pouze do Render Environment jako PACKETA_API_PASSWORD.
+
+4) Aktuální integrace:
+   - zákazník zvolí Zásilkovnu / Z-BOX v checkoutu,
+   - otevře se oficiální Packeta Widget v6 v češtině,
+   - výběr se ověří serverově proti Packeta validation endpointu,
+   - vybrané místo se uloží k objednávce a zobrazí v potvrzení i administraci.
+
+5) Tato verze zatím automaticky nevytváří zásilku ani přepravní štítek. K tomu je potřeba dokončit expedici přes Packeta API a znát přesnou indikaci odesílatele (eshop/sender indication) z klientské sekce, hmotnost zásilky a pravidla pro dobírku.

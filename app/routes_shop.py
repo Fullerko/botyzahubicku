@@ -5,7 +5,10 @@ import string
 import qrcode
 import base64
 import html
+import json
 from io import BytesIO
+from urllib.request import Request as UrlRequest, urlopen
+from urllib.error import HTTPError, URLError
 
 from flask import Blueprint, current_app, abort, flash, redirect, render_template, request, session, url_for, jsonify
 from flask_login import current_user, login_required, login_user
@@ -39,6 +42,79 @@ def shipping_price_for_subtotal(subtotal):
 
 def shipping_label(shipping):
     return 'Zdarma' if float(shipping or 0) <= 0 else f'{int(shipping)} Kč'
+
+
+def _packeta_api_key():
+    return (os.environ.get('PACKETA_API_KEY') or '').strip()
+
+
+def _validate_packeta_pickup_point(raw_point):
+    """Validate a Packeta Widget selection on the server before saving it to an order."""
+    api_key = _packeta_api_key()
+    if not api_key:
+        raise ValueError('Výběr výdejního místa Zásilkovny není momentálně dostupný.')
+
+    if isinstance(raw_point, str):
+        try:
+            raw_point = json.loads(raw_point)
+        except (TypeError, ValueError):
+            raise ValueError('Vybrané výdejní místo není platné. Vyberte ho prosím znovu.')
+    if not isinstance(raw_point, dict):
+        raise ValueError('Nejdříve vyberte výdejní místo Zásilkovny.')
+
+    point_id = str(raw_point.get('id') or '').strip()
+    carrier_id = str(raw_point.get('carrierId') or '').strip()
+    carrier_point_id = str(raw_point.get('carrierPickupPointId') or '').strip()
+    if point_id:
+        point_payload = {'id': point_id}
+    elif carrier_id and carrier_point_id:
+        point_payload = {'carrierId': carrier_id, 'carrierPickupPointId': carrier_point_id}
+    else:
+        raise ValueError('Vybrané výdejní místo nemá platný identifikátor. Vyberte ho prosím znovu.')
+
+    # Keep these options in sync with the Packeta Widget configuration in checkout.html.
+    payload = {
+        'apiKey': api_key,
+        'point': point_payload,
+        'options': {'country': 'cz'},
+    }
+    req = UrlRequest(
+        'https://widget.packeta.com/v6/pps/api/widget/v1/validate',
+        data=json.dumps(payload).encode('utf-8'),
+        headers={'Content-Type': 'application/json', 'X-Language': 'cs'},
+        method='POST',
+    )
+    try:
+        with urlopen(req, timeout=12) as response:
+            result = json.loads(response.read().decode('utf-8'))
+    except HTTPError as exc:
+        current_app.logger.warning('Packeta validation HTTP error: %s', exc.code)
+        raise ValueError('Zásilkovna momentálně nedokáže ověřit výdejní místo. Zkuste to prosím znovu.')
+    except (URLError, TimeoutError, ValueError) as exc:
+        current_app.logger.warning('Packeta validation connection/error: %s', exc)
+        raise ValueError('Nepodařilo se spojit se Zásilkovnou. Zkuste výběr výdejního místa znovu.')
+
+    if not result.get('isValid'):
+        errors = result.get('errors') or []
+        current_app.logger.info('Packeta rejected selected pickup point: %s', errors)
+        raise ValueError('Toto výdejní místo momentálně nelze použít. Vyberte prosím jiné.')
+
+    valid_point = result.get('point') or {}
+    address = valid_point.get('address') or {}
+    # Use Packeta's validated address/name; only retain widget identifiers where
+    # the validation response intentionally does not repeat the point ID.
+    return {
+        'id': point_id,
+        'name': str(valid_point.get('name') or raw_point.get('name') or raw_point.get('place') or '')[:255],
+        'street': str(address.get('street') or raw_point.get('street') or '')[:255],
+        'city': str(address.get('city') or raw_point.get('city') or '')[:120],
+        'zip': str(address.get('zip') or raw_point.get('zip') or '')[:30],
+        'country': str(address.get('country') or raw_point.get('country') or 'cz').lower()[:2],
+        'group': str(valid_point.get('group') or raw_point.get('group') or '')[:40],
+        'type': 'external' if carrier_id else 'internal',
+        'carrier_id': str(valid_point.get('carrierId') or carrier_id)[:80],
+        'carrier_point_id': carrier_point_id[:120],
+    }
 
 
 def qr_data_uri(payload):
@@ -1606,6 +1682,7 @@ def checkout():
             stripe_payment_client_secret=payment_intent.client_secret,
             stripe_publishable_key=(os.environ.get('STRIPE_PUBLISHABLE_KEY') or '').strip(),
             stripe_success_url=url_for('shop.order_success', order_number=order.order_number, _external=True),
+            packeta_api_key=_packeta_api_key(),
         )
 
     items, subtotal, shipping, discount_amount, total = cart_detail()
@@ -1625,6 +1702,18 @@ def checkout():
             flash('Online platba kartou momentálně není dostupná. Zvolte prosím QR platbu.', 'warning')
             return redirect(url_for('shop.checkout'))
 
+        shipping_choice = (request.form.get('shipping_choice') or 'address').strip().lower()
+        packeta_point = None
+        if shipping_choice not in {'address', 'packeta'}:
+            flash('Vyberte prosím platný způsob dopravy.', 'warning')
+            return redirect(url_for('shop.checkout'))
+        if shipping_choice == 'packeta':
+            try:
+                packeta_point = _validate_packeta_pickup_point(request.form.get('packeta_point_json', ''))
+            except ValueError as exc:
+                flash(str(exc), 'warning')
+                return redirect(url_for('shop.checkout'))
+
         affiliate_coupon, stored_coupon_code = _resolve_affiliate_for_order(coupon_info)
         affiliate_partner_name = affiliate_coupon.affiliate_partner.name if affiliate_coupon and affiliate_coupon.affiliate_partner else ''
         affiliate_commission_percent = float(affiliate_coupon.commission_percent_partner or 0) if affiliate_coupon else 0
@@ -1638,8 +1727,21 @@ def checkout():
             street=request.form.get('street', '').strip(),
             city=request.form.get('city', '').strip(),
             postal_code=request.form.get('postal_code', '').strip(),
-            shipping_method=('Doprava zdarma' if store_stock_order else SHIPPING_METHOD_LABEL),
+            shipping_method=(
+                'Zásilkovna – výdejní místo / Z-BOX' if shipping_choice == 'packeta' else
+                ('Doprava zdarma' if store_stock_order else SHIPPING_METHOD_LABEL)
+            ),
             payment_method=('Stripe – platební karta' if payment_choice == 'stripe' else 'QR kód / bankovní převod'),
+            pickup_point_id=(packeta_point['id'] if packeta_point else ''),
+            pickup_point_name=(packeta_point['name'] if packeta_point else ''),
+            pickup_point_street=(packeta_point['street'] if packeta_point else ''),
+            pickup_point_city=(packeta_point['city'] if packeta_point else ''),
+            pickup_point_zip=(packeta_point['zip'] if packeta_point else ''),
+            pickup_point_country=(packeta_point['country'] if packeta_point else ''),
+            pickup_point_group=(packeta_point['group'] if packeta_point else ''),
+            pickup_point_type=(packeta_point['type'] if packeta_point else ''),
+            pickup_point_carrier_id=(packeta_point['carrier_id'] if packeta_point else ''),
+            pickup_point_carrier_point_id=(packeta_point['carrier_point_id'] if packeta_point else ''),
             shipping_price=shipping,
             subtotal=subtotal,
             discount_amount=discount_amount,
@@ -1732,6 +1834,7 @@ def checkout():
         stripe_payment_client_secret=None,
         stripe_publishable_key=(os.environ.get('STRIPE_PUBLISHABLE_KEY') or '').strip(),
         stripe_success_url=None,
+        packeta_api_key=_packeta_api_key(),
     )
 
 

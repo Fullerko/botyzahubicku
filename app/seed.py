@@ -120,6 +120,16 @@ def ensure_schema_columns():
             'google_sheets_row': "ALTER TABLE 'order' ADD COLUMN google_sheets_row INTEGER",
             'stripe_checkout_session_id': "ALTER TABLE 'order' ADD COLUMN stripe_checkout_session_id VARCHAR(255)",
             'stripe_payment_intent_id': "ALTER TABLE 'order' ADD COLUMN stripe_payment_intent_id VARCHAR(255)",
+            'pickup_point_id': "ALTER TABLE 'order' ADD COLUMN pickup_point_id VARCHAR(100) DEFAULT ''",
+            'pickup_point_name': "ALTER TABLE 'order' ADD COLUMN pickup_point_name VARCHAR(255) DEFAULT ''",
+            'pickup_point_street': "ALTER TABLE 'order' ADD COLUMN pickup_point_street VARCHAR(255) DEFAULT ''",
+            'pickup_point_city': "ALTER TABLE 'order' ADD COLUMN pickup_point_city VARCHAR(120) DEFAULT ''",
+            'pickup_point_zip': "ALTER TABLE 'order' ADD COLUMN pickup_point_zip VARCHAR(30) DEFAULT ''",
+            'pickup_point_country': "ALTER TABLE 'order' ADD COLUMN pickup_point_country VARCHAR(2) DEFAULT ''",
+            'pickup_point_group': "ALTER TABLE 'order' ADD COLUMN pickup_point_group VARCHAR(40) DEFAULT ''",
+            'pickup_point_type': "ALTER TABLE 'order' ADD COLUMN pickup_point_type VARCHAR(20) DEFAULT ''",
+            'pickup_point_carrier_id': "ALTER TABLE 'order' ADD COLUMN pickup_point_carrier_id VARCHAR(80) DEFAULT ''",
+            'pickup_point_carrier_point_id': "ALTER TABLE 'order' ADD COLUMN pickup_point_carrier_point_id VARCHAR(120) DEFAULT ''",
         },
     }
     with engine.begin() as conn:

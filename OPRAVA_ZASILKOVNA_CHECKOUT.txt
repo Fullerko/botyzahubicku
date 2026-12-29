@@ -1,0 +1,9 @@
+OPRAVA ZASILKOVNY V CHECKOUTU
+
+1) Rozbalte ZIP do hlavni slozky Flask projektu a povolte prepsani souboru.
+2) V Render > Environment musi byt promenna presne PACKETA_API_KEY (16 znaku). API heslo do widgetu nepatri.
+3) Ulozte zmeny a provedte novy deploy.
+4) Na /checkout musi byt vzdy videt volba Zasilkovna / Z-BOX. Pokud server klic nenacte nebo nema 16 znaku, stranka zobrazi viditelne upozorneni namisto skryti cele volby.
+5) Pri platnem klici se po vyberu Zasilkovny zobrazi tlacitko Vybrat vydejni misto a otevre se oficialni widget Packeta v6.
+
+Tento ZIP neobsahuje zadne skutecne API klice ani API hesla. API heslo nastavujte pouze v Render Environment.

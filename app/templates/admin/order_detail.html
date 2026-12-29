@@ -92,7 +92,17 @@
         <div class="summary-row"><span>Jméno</span><strong>{{ order.customer_name }}</strong></div>
         <div class="summary-row"><span>E-mail</span><strong><a href="mailto:{{ order.email }}">{{ order.email }}</a></strong></div>
         <div class="summary-row"><span>Telefon</span><strong>{{ order.phone }}</strong></div>
-        <div class="summary-row"><span>Adresa</span><strong>{{ order.street }}</strong></div>
+        <div class="summary-row"><span>Dopravce</span><strong>{{ order.shipping_method }}</strong></div>
+        {% if order.pickup_point_id or order.pickup_point_carrier_point_id %}
+        <div class="border rounded-3 p-3 mt-3">
+          <div class="fw-semibold mb-2"><i class="bi bi-geo-alt-fill me-1" style="color:#e95719"></i>Výdejní místo Zásilkovny</div>
+          <div>{{ order.pickup_point_name or 'Vybrané výdejní místo' }}</div>
+          <div class="small text-secondary">{{ order.pickup_point_street }}{% if order.pickup_point_city %}, {{ order.pickup_point_city }}{% endif %}{% if order.pickup_point_zip %}, {{ order.pickup_point_zip }}{% endif %}</div>
+          <div class="small text-secondary mt-1">ID místa: {{ order.pickup_point_id or order.pickup_point_carrier_point_id }}</div>
+          {% if order.pickup_point_group == 'zbox' %}<span class="badge text-bg-light mt-2">Z-BOX</span>{% endif %}
+        </div>
+        {% endif %}
+        <div class="summary-row mt-3"><span>Adresa zákazníka</span><strong>{{ order.street }}</strong></div>
         <div class="summary-row"><span>Město</span><strong>{{ order.city }}</strong></div>
         <div class="summary-row"><span>PSČ</span><strong>{{ order.postal_code }}</strong></div>
         {% if order.note %}<p class="text-secondary small mt-3 mb-0"><strong>Poznámka:</strong><br>{{ order.note }}</p>{% endif %}
