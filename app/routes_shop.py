@@ -697,6 +697,8 @@ def _public_product_collection(listing_type):
     size = (request.args.get('size') or '').strip()
     brand = _clean_brand(request.args.get('brand', ''))
     sort = request.args.get('sort', 'newest')
+    category_slug = (request.args.get('category') or '').strip()
+    gender = (request.args.get('gender') or '').strip()
 
     product_query = Product.query.filter(Product.active.is_(True))
     if is_stock:
@@ -718,6 +720,12 @@ def _public_product_collection(listing_type):
     if brand and not _blocked_brand(brand):
         product_query = product_query.filter(db.func.lower(db.func.trim(Product.brand)) == brand.casefold())
 
+    if category_slug:
+        category = Category.query.filter_by(slug=category_slug).first()
+        if category:
+            product_query = product_query.filter(db.or_(Product.category_id == category.id, Product.categories.any(Category.id == category.id)))
+    if gender:
+        product_query = product_query.filter(Product.gender.like(f'%{gender}%'))
     if size:
         product_query = product_query.join(ProductSize).filter(ProductSize.size == size)
 
@@ -791,6 +799,7 @@ def _public_product_collection(listing_type):
             if item.size:
                 size_values.add(str(item.size))
 
+    categories = _visible_shop_categories()
     title = 'Sklad' if is_stock else 'Objednáno'
     subtitle = (
         'Vyberte si velikost a objednejte boty, které máme aktuálně skladem.'
@@ -831,6 +840,9 @@ def _public_product_collection(listing_type):
         public_url=public_url,
         reservation_data=reservation_data,
         store_groups=store_groups,
+        categories=categories,
+        selected_category=category_slug,
+        selected_gender=gender,
     )
 
 
@@ -842,6 +854,35 @@ def ordered_products():
 @shop_bp.route('/sklad')
 def store_stock():
     return _public_product_collection('stock')
+
+
+@shop_bp.route('/sklad/koupit-produkt/<int:product_id>', methods=['POST'])
+def store_stock_product_add_to_cart(product_id):
+    product = Product.query.filter_by(id=product_id, active=True, show_stock=True).first_or_404()
+    size = (request.form.get('size') or '').strip()
+    try:
+        quantity = max(1, min(20, int(request.form.get('quantity', 1) or 1)))
+    except (TypeError, ValueError):
+        quantity = 1
+    size_row = ProductSize.query.filter_by(product_id=product.id, size=size).first()
+    if not size_row or int(size_row.stock or 0) < quantity:
+        flash('Vybraná velikost není skladem v požadovaném množství.', 'warning')
+        return redirect(url_for('shop.store_stock'))
+    cart = get_cart()
+    key = f'{product.id}:{size}:'
+    already = int((cart.get(key) or {}).get('quantity', 0) or 0)
+    if int(size_row.stock or 0) < already + quantity:
+        flash(f'Ve velikosti {size} už není požadovaný počet kusů skladem.', 'warning')
+        return redirect(url_for('shop.store_stock'))
+    if key in cart:
+        cart[key]['quantity'] = already + quantity
+    else:
+        cart[key] = {'product_id': product.id, 'size': size, 'color': '', 'quantity': quantity}
+    session['meta_add_to_cart'] = _meta_product_payload(product, quantity=quantity)
+    session['cart'] = cart
+    session.modified = True
+    flash(f'{product.name}, vel. {size}, bylo přidáno do košíku.', 'success')
+    return redirect(url_for('shop.cart'))
 
 
 @shop_bp.route('/sklad/koupit/<int:item_id>', methods=['POST'])

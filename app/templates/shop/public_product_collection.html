@@ -26,6 +26,10 @@
         <h4>Filtry</h4>
         <form method="get" action="{{ url_for(endpoint) }}" class="vstack gap-3 mt-3">
           <input class="form-control" type="text" name="q" placeholder="Hledat" value="{{ search }}">
+          {% if listing_type == 'stock' %}
+          <select class="form-select" name="category"><option value="">Všechny kategorie</option>{% for cat in categories %}<option value="{{ cat.slug }}" {% if selected_category == cat.slug %}selected{% endif %}>{{ cat.name.replace(' boty', '').replace(' Boty', '') }}</option>{% endfor %}</select>
+          <select class="form-select" name="gender"><option value="">Pohlaví</option><option value="unisex" {% if selected_gender == 'unisex' %}selected{% endif %}>Unisex</option><option value="panske" {% if selected_gender == 'panske' %}selected{% endif %}>Pánské</option><option value="damske" {% if selected_gender == 'damske' %}selected{% endif %}>Dámské</option></select>
+          {% endif %}
           <select class="form-select" name="brand">
             <option value="">Všechny značky</option>
             {% for brand in brands %}<option value="{{ brand }}" {% if selected_brand == brand %}selected{% endif %}>{{ brand }}</option>{% endfor %}
@@ -40,7 +44,7 @@
             <option value="price_desc" {% if selected_sort == 'price_desc' %}selected{% endif %}>Cena od nejvyšší</option>
           </select>
           <button class="btn btn-dark rounded-pill">Použít filtry</button>
-          {% if search or selected_brand or selected_size %}<a class="btn btn-outline-secondary rounded-pill" href="{{ url_for(endpoint) }}">Reset</a>{% endif %}
+          {% if search or selected_brand or selected_size or selected_category or selected_gender %}<a class="btn btn-outline-secondary rounded-pill" href="{{ url_for(endpoint) }}">Reset</a>{% endif %}
         </form>
       </div>
     </div>
@@ -119,6 +123,28 @@
         {% endif %}
 
         {% if listing_type == 'stock' %}
+        {% for product in products %}
+          <div class="col-md-6 col-xl-3">
+            <div class="product-card h-100 d-flex flex-column">
+              <a href="{{ url_for('shop.product_detail', slug=product.slug) }}" class="text-decoration-none text-dark">
+                <div class="product-image-wrap">{% if product.discount_percent %}<span class="discount-badge">-{{ product.discount_percent }} %</span>{% endif %}<img class="product-image" src="{{ image_url(product.image) }}" alt="{{ product.image_alt or product.name }}" loading="lazy"></div>
+              </a>
+              <div class="p-3 d-flex flex-column flex-grow-1">
+                <div class="text-secondary small mb-1">{{ product.brand }}</div><h2 class="h5 product-title">{{ product.name }}</h2>
+                {% if product.short_description %}<p class="text-secondary small">{{ product.short_description }}</p>{% endif %}
+                <div class="mt-auto"><div class="mb-3"><strong class="fs-5">{{ '{:,.0f}'.format(product.price).replace(',', ' ') }} Kč</strong>{% if product.original_price %}<div class="old-price">{{ '{:,.0f}'.format(product.original_price).replace(',', ' ') }} Kč</div>{% endif %}</div>
+                  <form method="post" action="{{ url_for('shop.store_stock_product_add_to_cart', product_id=product.id) }}">
+                    <label class="form-label fw-semibold">Vyberte velikost</label>
+                    <select class="form-select mb-3" name="size" required>
+                      {% for size_row in product.sizes|sort(attribute='size') %}<option value="{{ size_row.size }}" {% if size_row.stock|int <= 0 %}disabled{% endif %}>{{ size_row.size }} – {% if size_row.stock|int <= 0 %}VYPRODÁNO{% else %}{{ size_row.stock }} ks{% endif %}</option>{% endfor %}
+                    </select>
+                    <div class="d-flex gap-2"><input class="form-control" type="number" name="quantity" min="1" max="20" value="1" style="max-width:90px"><button class="btn btn-dark rounded-pill flex-fill" {% if not product.sizes or (product.sizes|selectattr('stock', 'gt', 0)|list|length == 0) %}disabled{% endif %}>Koupit</button></div>
+                  </form>
+                </div>
+              </div>
+            </div>
+          </div>
+        {% endfor %}
         {% for group in store_groups %}
           {% set product = group.product %}
           <div class="col-md-6 col-xl-4">
@@ -182,7 +208,7 @@
         {% endfor %}
         {% endif %}
 
-        {% if (listing_type == 'stock' and not store_groups) or (listing_type != 'stock' and not products and not manual_items and not store_items) %}
+        {% if (listing_type == 'stock' and not store_groups and not products) or (listing_type != 'stock' and not products and not manual_items and not store_items) %}
           <div class="col-12"><div class="info-card text-center py-5">Žádné produkty teď nejsou k zobrazení.</div></div>
         {% endif %}
       </div>
