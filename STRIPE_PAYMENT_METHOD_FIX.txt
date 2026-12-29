@@ -1,0 +1,9 @@
+OPRAVA STRIPE payment_method_types
+
+Stripe API verze 2026-09-30.endive a novější odmítají parametr payment_method_types při vytváření Checkout Session.
+V app/routes_shop.py byl tento parametr odstraněn. Stripe nově vybírá platební metody podle nastavení Dashboardu.
+
+Před testem: v Stripe (TEST mode) otevři https://dashboard.stripe.com/settings/payment_methods a zapni Cards.
+Pokud chceš pouze platby kartou, vypni další platební metody, které nechceš nabízet.
+
+Přepiš soubory ze ZIPu v projektu, commitni a pushni. Poté zopakuj testovací objednávku.

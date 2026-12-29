@@ -21,11 +21,12 @@ Co nastavit ve Stripe
    - checkout.session.async_payment_succeeded
 5. Ulož endpoint a v jeho detailu zobraz Signing secret (začíná whsec_).
    Tento klíč nastav v Renderu jako STRIPE_WEBHOOK_SECRET.
-6. V Renderu otevři svůj web service → Environment a přidej obě proměnné:
+6. V Stripe Dashboardu otevři https://dashboard.stripe.com/settings/payment_methods a v testovacím režimu zkontroluj, že je zapnutá metoda Cards (platební karty). Kód už neposílá payment_method_types; aktuální Stripe API spravuje metody plateb přes toto nastavení Dashboardu. Pokud chceš nabízet pouze karty, vypni ostatní metody, které nechceš zobrazovat.
+7. V Renderu otevři svůj web service → Environment a přidej obě proměnné:
    STRIPE_SECRET_KEY=sk_test_...
    STRIPE_WEBHOOK_SECRET=whsec_...
    Ulož změny a nech službu znovu nasadit/restartovat.
-7. Otestuj objednávku v testovacím režimu. Dokud nejsou obě proměnné
+8. Otestuj objednávku v testovacím režimu. Dokud nejsou obě proměnné
    nastavené, volba Stripe se na webu zákazníkům vůbec nezobrazí.
 
 Přechod na skutečné platby
