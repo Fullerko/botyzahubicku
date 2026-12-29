@@ -11,6 +11,7 @@ from . import db
 from .models import AffiliatePartner, BlogPost, Category, Coupon, EmailAttachment, EmailCampaign, EmailCampaignRecipient, EmailContact, Order, Product, ProductSize, ProductVariant, StoreReservation, StoreStockItem, PublicProductListing, PublicProductReservation, SiteSetting, User
 from .utils import admin_required, save_image, set_setting, setting, unique_slug, send_email
 from .supplier_import import import_supplier_sku_file
+from .store_stock_utils import sync_product_store_stock, product_store_stock_map
 from .supplier_report_utils import generate_supplier_orders_pdf, get_pending_supplier_orders, send_supplier_orders_report
 from .emailing_service import contacts_query, enqueue_campaign, ensure_suppression, retry_failed_recipients, send_campaign_batch, send_test_campaign_email, sync_existing_contacts
 from .seo_generator import infer_product_rules
@@ -411,6 +412,8 @@ def ordered_stock_admin():
             for product in Product.query.filter(Product.id.in_(product_ids)).all():
                 product.show_ordered = product.id in ordered_ids
                 product.show_stock = product.id in stock_ids
+                if product.show_stock:
+                    sync_product_store_stock(product, default_stock=1)
 
             db.session.commit()
             flash('Zaškrtnutí pro veřejné stránky /objednano a /sklad bylo uloženo.', 'success')
@@ -705,9 +708,11 @@ def product_new():
         for size in sizes:
             db.session.add(ProductSize(product_id=product.id, size=size, stock=default_size_stock))
         db.session.flush()
+        if product.show_stock:
+            sync_product_store_stock(product, default_stock=1, form=request.form)
         _sync_product_after_save(product)
         return redirect(url_for('admin.products'))
-    return render_template('admin/product_form.html', categories=categories, product=None)
+    return render_template('admin/product_form.html', categories=categories, product=None, store_stock_by_size={})
 
 
 @admin_bp.route('/products/<int:product_id>/edit', methods=['GET', 'POST'])
@@ -720,7 +725,7 @@ def product_edit(product_id):
         category = Category.query.get(int(category_id)) if category_id else product.category
         if not category:
             flash('Vyber prosím hlavní kategorii produktu.', 'warning')
-            return render_template('admin/product_form.html', categories=categories, product=product)
+            return render_template('admin/product_form.html', categories=categories, product=product, store_stock_by_size=product_store_stock_map(product))
 
         payload = _product_payload_from_form(product)
 
@@ -790,9 +795,12 @@ def product_edit(product_id):
         for size in sizes:
             db.session.add(ProductSize(product_id=product.id, size=size, stock=default_size_stock))
         db.session.flush()
+        db.session.expire(product, ['sizes'])
+        if product.show_stock:
+            sync_product_store_stock(product, default_stock=1, form=request.form)
         _sync_product_after_save(product)
         return redirect(url_for('admin.products'))
-    return render_template('admin/product_form.html', categories=categories, product=product)
+    return render_template('admin/product_form.html', categories=categories, product=product, store_stock_by_size=product_store_stock_map(product))
 
 
 

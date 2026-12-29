@@ -190,8 +190,12 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <h6>Zákaznický servis</h6>
         <ul class="list-unstyled footer-links">
           <li>Doprava zdarma ke každé objednávce – bez podmínek</li>
-          <li>Balíkovna balík do ruky</li>
-          <li>{{ settings.get('delivery_text', '') }}</li>
+          {% if listing_type|default('') == 'stock' or from_stock|default(false) or store_stock_order|default(false) %}
+            <li>Doručení 2–3 pracovní dny</li>
+          {% else %}
+            <li>Balíkovna balík do ruky</li>
+            <li>{{ settings.get('delivery_text', '') }}</li>
+          {% endif %}
           <li>E-mail: {{ settings.get('contact_email', '') }}</li>
         </ul>
       </div>

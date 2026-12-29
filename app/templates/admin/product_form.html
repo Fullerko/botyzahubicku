@@ -72,6 +72,26 @@
 <div class="col-md-3"><label class="form-label">Původní cena</label><input class="form-control" name="original_price" type="number" step="0.01" value="{{ product.original_price if product else '' }}"></div>
 <div class="col-md-4"><label class="form-label">Sklad</label><input class="form-control" name="stock" type="number" value="{{ request.form.get('stock', '9999') }}"></div>
 <div class="col-md-4"><label class="form-label">Velikosti</label><input class="form-control" name="sizes" value="{{ product.sizes|map(attribute='size')|join(',') if product else '35-40' }}"></div>
+{% if product and product.show_stock %}
+<div class="col-12">
+  <div class="border rounded-4 p-3 bg-light">
+    <h2 class="h5 mb-1">Samostatný sklad pro /sklad</h2>
+    <p class="small text-secondary mb-3">Tyto počty jsou oddělené od běžného skladu e-shopu. Nová velikost začíná na 1 ks. Nastav 0, pokud je velikost vyprodaná – velikost zůstane zákazníkům viditelná jako VYPRODÁNO.</p>
+    <div class="row g-2">
+      {% for size_row in product.sizes|sort(attribute='size') %}
+      <div class="col-6 col-sm-4 col-md-3 col-lg-2">
+        <label class="form-label small fw-semibold">Velikost {{ size_row.size }}</label>
+        <div class="input-group">
+          <input class="form-control" type="number" min="0" max="9999" step="1" name="store_stock_{{ size_row.size }}" value="{{ store_stock_by_size.get(size_row.size|string, 1) }}">
+          <span class="input-group-text">ks</span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="form-text mt-2">Počet kusů zde upravuje pouze stránku /sklad. Pole „Sklad“ výše zůstává pro běžný e-shop.</div>
+  </div>
+</div>
+{% endif %}
 <div class="col-md-4">
   <label class="form-label">Barvy</label>
   <input

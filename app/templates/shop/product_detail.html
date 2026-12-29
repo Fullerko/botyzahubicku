@@ -35,7 +35,7 @@
     "url": {{ product_url|tojson }},
     "priceCurrency": "CZK",
     "price": {{ ('%.2f'|format(product.price or 0))|tojson }},
-    "availability": "{% if product.stock and product.stock > 0 %}https://schema.org/InStock{% else %}https://schema.org/OutOfStock{% endif %}",
+    "availability": "{% if from_stock %}{% if store_stock_items|selectattr('available_quantity', 'gt', 0)|list|length > 0 %}https://schema.org/InStock{% else %}https://schema.org/OutOfStock{% endif %}{% elif product.stock and product.stock > 0 %}https://schema.org/InStock{% else %}https://schema.org/OutOfStock{% endif %}",
     "itemCondition": "https://schema.org/NewCondition"
   }
 }
@@ -86,8 +86,12 @@
       </div>
       <div class="info-pills mb-4">
         <span><i class="bi bi-truck"></i> Doprava zdarma ke každé objednávce</span>
-        <span><i class="bi bi-house-door"></i> Balíkovna balík do ruky</span>
-        <span><i class="bi bi-calendar-event"></i> 8–12 dní doručení</span>
+        {% if from_stock %}
+          <span><i class="bi bi-calendar-event"></i> Doručení 2–3 pracovní dny</span>
+        {% else %}
+          <span><i class="bi bi-house-door"></i> Balíkovna balík do ruky</span>
+          <span><i class="bi bi-calendar-event"></i> 8–12 dní doručení</span>
+        {% endif %}
       </div>
       <form method="post" class="buy-box">
         <div class="mb-3">
@@ -104,9 +108,15 @@
             </button>
           </div>
           <select class="form-select mt-2" id="productSizeSelect" name="size" required>
-            {% for size_row in product.sizes %}
-              <option value="{{ size_row.size }}">{{ size_row.size }} {% if size_row.stock <= 0 %}- vyprodáno{% endif %}</option>
-            {% endfor %}
+            {% if from_stock %}
+              {% for stock_item in store_stock_items %}
+                <option value="{{ stock_item.size }}" data-max="{{ stock_item.available_quantity }}" {% if stock_item.available_quantity <= 0 %}disabled{% endif %}>{{ stock_item.size }} – {% if stock_item.available_quantity <= 0 %}VYPRODÁNO{% else %}{{ stock_item.available_quantity }} ks skladem{% endif %}</option>
+              {% endfor %}
+            {% else %}
+              {% for size_row in product.sizes %}
+                <option value="{{ size_row.size }}">{{ size_row.size }} {% if size_row.stock <= 0 %}- vyprodáno{% endif %}</option>
+              {% endfor %}
+            {% endif %}
           </select>
         </div>
 		{% if product.colors %}
@@ -121,8 +131,8 @@
 			</select>
 	   	  </div>
 		{% endif %}
-        <div class="mb-3"><label class="form-label">Počet</label><input class="form-control" type="number" name="quantity" min="1" max="10" value="1"></div>
-        <div class="d-grid gap-2 d-md-flex"><button class="btn btn-dark btn-lg rounded-pill px-4"><i class="bi bi-bag-plus"></i> Přidat do košíku</button><a class="btn btn-outline-dark btn-lg rounded-pill px-4" href="{{ url_for('shop.checkout') }}">Přejít na objednávku</a></div>
+        <div class="mb-3"><label class="form-label">Počet</label><input class="form-control" id="productQuantityInput" type="number" name="quantity" min="1" max="{{ store_stock_items[0].available_quantity if from_stock and store_stock_items else 10 }}" value="1"></div>
+        <div class="d-grid gap-2 d-md-flex"><button class="btn btn-dark btn-lg rounded-pill px-4" {% if from_stock and (not store_stock_items or (store_stock_items|selectattr('available_quantity', 'gt', 0)|list|length == 0)) %}disabled{% endif %}><i class="bi bi-bag-plus"></i> Přidat do košíku</button><a class="btn btn-outline-dark btn-lg rounded-pill px-4" href="{{ url_for('shop.checkout') }}">Přejít na objednávku</a></div>
       </form>
 
       <div class="modal fade size-guide-modal" id="sizeGuideModal" tabindex="-1" aria-labelledby="sizeGuideModalLabel" aria-hidden="true">
@@ -233,6 +243,25 @@
 </section>
 <section class="container pb-5"><div class="section-header mb-3"><h2>Podobné produkty</h2></div><div class="row g-4">{% for product in related %}{% include 'components/product_card.html' %}{% endfor %}</div></section>
 
+{% if from_stock %}
+<script id="product-stock-quantity-sync">
+  (function () {
+    var select = document.getElementById('productSizeSelect');
+    var quantity = document.getElementById('productQuantityInput');
+    if (!select || !quantity) return;
+    function updateMax() {
+      var option = select.selectedOptions && select.selectedOptions[0];
+      var max = option ? parseInt(option.dataset.max || '0', 10) : 0;
+      if (max > 0) {
+        quantity.max = String(max);
+        if (parseInt(quantity.value || '1', 10) > max) quantity.value = String(max);
+      }
+    }
+    select.addEventListener('change', updateMax);
+    updateMax();
+  })();
+</script>
+{% endif %}
 {% endblock %}
 
 {% block tracking %}

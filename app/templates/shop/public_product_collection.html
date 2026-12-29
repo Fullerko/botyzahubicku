@@ -9,6 +9,12 @@
       <span class="badge rounded-pill text-bg-warning mb-3">{{ page_title }}</span>
       <h1 class="display-6 fw-bold mb-2">{{ page_title }}</h1>
       <p class="lead text-secondary mb-0">{{ page_subtitle }}</p>
+      {% if listing_type == 'stock' %}
+        <div class="d-flex flex-wrap gap-2 mt-3">
+          <span class="badge rounded-pill text-bg-light border px-3 py-2">Doprava zdarma</span>
+          <span class="badge rounded-pill text-bg-light border px-3 py-2">Doručení 2–3 pracovní dny</span>
+        </div>
+      {% endif %}
     </div>
     <div class="d-flex gap-2 flex-wrap">
       {% if listing_type == 'ordered' %}
@@ -126,19 +132,20 @@
         {% for product in products %}
           <div class="col-md-6 col-xl-3">
             <div class="product-card h-100 d-flex flex-column">
-              <a href="{{ url_for('shop.product_detail', slug=product.slug) }}" class="text-decoration-none text-dark">
+              <a href="{{ url_for('shop.product_detail', slug=product.slug, **({'from': 'sklad'} if listing_type == 'stock' else {})) }}" class="text-decoration-none text-dark">
                 <div class="product-image-wrap">{% if product.discount_percent %}<span class="discount-badge">-{{ product.discount_percent }} %</span>{% endif %}<img class="product-image" src="{{ image_url(product.image) }}" alt="{{ product.image_alt or product.name }}" loading="lazy"></div>
               </a>
               <div class="p-3 d-flex flex-column flex-grow-1">
-                <div class="text-secondary small mb-1">{{ product.brand }}</div><h2 class="h5 product-title">{{ product.name }}</h2>
+                <div class="text-secondary small mb-1">{{ product.brand }}</div><h2 class="h5 product-title"><a href="{{ url_for('shop.product_detail', slug=product.slug, **({'from': 'sklad'} if listing_type == 'stock' else {})) }}" class="text-decoration-none text-dark">{{ product.name }}</a></h2>
                 {% if product.short_description %}<p class="text-secondary small">{{ product.short_description }}</p>{% endif %}
                 <div class="mt-auto"><div class="mb-3"><strong class="fs-5">{{ '{:,.0f}'.format(product.price).replace(',', ' ') }} Kč</strong>{% if product.original_price %}<div class="old-price">{{ '{:,.0f}'.format(product.original_price).replace(',', ' ') }} Kč</div>{% endif %}</div>
                   <form method="post" action="{{ url_for('shop.store_stock_product_add_to_cart', product_id=product.id) }}">
                     <label class="form-label fw-semibold">Vyberte velikost</label>
-                    <select class="form-select mb-3" name="size" required>
-                      {% for size_row in product.sizes|sort(attribute='size') %}<option value="{{ size_row.size }}" {% if size_row.stock|int <= 0 %}disabled{% endif %}>{{ size_row.size }} – {% if size_row.stock|int <= 0 %}VYPRODÁNO{% else %}{{ size_row.stock }} ks{% endif %}</option>{% endfor %}
+                    {% set stock_sizes = product_stock_items.get(product.id|string, []) %}
+                    <select class="form-select mb-3 stock-size-select" name="size" required>
+                      {% for stock_item in stock_sizes %}<option value="{{ stock_item.size }}" data-max="{{ stock_item.available_quantity }}" {% if stock_item.available_quantity <= 0 %}disabled{% endif %}>{{ stock_item.size }} – {% if stock_item.available_quantity <= 0 %}VYPRODÁNO{% else %}{{ stock_item.available_quantity }} ks{% endif %}</option>{% endfor %}
                     </select>
-                    <div class="d-flex gap-2"><input class="form-control" type="number" name="quantity" min="1" max="20" value="1" style="max-width:90px"><button class="btn btn-dark rounded-pill flex-fill" {% if not product.sizes or (product.sizes|selectattr('stock', 'gt', 0)|list|length == 0) %}disabled{% endif %}>Koupit</button></div>
+                    <div class="d-flex gap-2"><input class="form-control stock-quantity" type="number" name="quantity" min="1" max="{{ stock_sizes[0].available_quantity if stock_sizes else 1 }}" value="1" style="max-width:90px"><button class="btn btn-dark rounded-pill flex-fill" {% if not stock_sizes or (stock_sizes|selectattr('available_quantity', 'gt', 0)|list|length == 0) %}disabled{% endif %}>Koupit</button></div>
                   </form>
                 </div>
               </div>
@@ -304,13 +311,13 @@
 </script>
 {% endif %}
 <script>
- document.querySelectorAll('.stock-buy-form').forEach(function(form){
+ document.querySelectorAll(".stock-buy-form, form[action*='/sklad/koupit-produkt/']").forEach(function(form){
    var select=form.querySelector('.stock-size-select');
    var quantity=form.querySelector('.stock-quantity');
    function update(){
      if(select && select.selectedOptions.length){
        var option=select.selectedOptions[0];
-       form.action=option.dataset.action;
+       if(option.dataset.action){ form.action=option.dataset.action; }
        if(quantity){ quantity.max=option.dataset.max || '1'; if(parseInt(quantity.value || '1',10)>parseInt(quantity.max,10)){ quantity.value=quantity.max; } }
      }
    }

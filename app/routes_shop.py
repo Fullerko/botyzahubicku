@@ -13,6 +13,7 @@ from flask_login import current_user, login_required, login_user
 from . import db
 from .models import AffiliatePartner, BlogPost, Category, Coupon, Order, OrderItem, Product, ProductSize, StoreReservation, StoreStockItem, PublicProductListing, PublicProductReservation, AffiliatePayoutRequest, User
 from .utils import get_cart, setting
+from .store_stock_utils import sync_product_store_stock
 from datetime import datetime, timedelta
 from werkzeug.security import generate_password_hash
 from .utils import send_email
@@ -135,6 +136,14 @@ def _visible_shop_categories():
     categories = q.all()
     order = {slug: index for index, slug in enumerate(HOME_CATEGORY_SLUGS)}
     return sorted(categories, key=lambda category: order.get(category.slug, 999))
+
+
+def _size_sort_key(value):
+    text_value = str(value or '').strip()
+    try:
+        return (0, float(text_value))
+    except (TypeError, ValueError):
+        return (1, text_value.casefold())
 
 
 def _money(value):
@@ -702,6 +711,11 @@ def _public_product_collection(listing_type):
 
     product_query = Product.query.filter(Product.active.is_(True))
     if is_stock:
+        listed_for_stock = Product.query.filter(Product.active.is_(True), Product.show_stock.is_(True)).all()
+        for listed_product in listed_for_stock:
+            sync_product_store_stock(listed_product, default_stock=1)
+        if listed_for_stock:
+            db.session.commit()
         product_query = product_query.filter(Product.show_stock.is_(True))
     else:
         product_query = product_query.filter(Product.show_ordered.is_(True))
@@ -755,7 +769,7 @@ def _public_product_collection(listing_type):
 
     store_items = []
     if is_stock:
-        store_query = StoreStockItem.query.filter_by(active=True)
+        store_query = StoreStockItem.query.filter_by(active=True, product_id=None)
         if search:
             store_query = store_query.filter(
                 db.or_(
@@ -814,13 +828,12 @@ def _public_product_collection(listing_type):
         'store': {str(item.id): _store_item_reservation_options(item) for item in store_items},
     }
     store_groups = []
-    grouped = {}
-    for stock_item in store_items:
-        if not stock_item.product:
-            continue
-        group = grouped.setdefault(stock_item.product_id, {'product': stock_item.product, 'items': []})
-        group['items'].append(stock_item)
-    store_groups = list(grouped.values())
+    product_stock_items = {}
+    if is_stock:
+        for listed_product in products:
+            rows = StoreStockItem.query.filter_by(product_id=listed_product.id, active=True).all()
+            rows.sort(key=lambda row: (row.available_quantity <= 0, _size_sort_key(row.size)))
+            product_stock_items[str(listed_product.id)] = rows
 
     return render_template(
         'shop/public_product_collection.html',
@@ -840,6 +853,7 @@ def _public_product_collection(listing_type):
         public_url=public_url,
         reservation_data=reservation_data,
         store_groups=store_groups,
+        product_stock_items=product_stock_items,
         categories=categories,
         selected_category=category_slug,
         selected_gender=gender,
@@ -864,20 +878,26 @@ def store_stock_product_add_to_cart(product_id):
         quantity = max(1, min(20, int(request.form.get('quantity', 1) or 1)))
     except (TypeError, ValueError):
         quantity = 1
-    size_row = ProductSize.query.filter_by(product_id=product.id, size=size).first()
-    if not size_row or int(size_row.stock or 0) < quantity:
+    stock_item = StoreStockItem.query.filter_by(product_id=product.id, size=size, active=True).first()
+    if not stock_item or stock_item.available_quantity < quantity:
         flash('Vybraná velikost není skladem v požadovaném množství.', 'warning')
         return redirect(url_for('shop.store_stock'))
     cart = get_cart()
-    key = f'{product.id}:{size}:'
+    key = f'storestock:{stock_item.id}'
     already = int((cart.get(key) or {}).get('quantity', 0) or 0)
-    if int(size_row.stock or 0) < already + quantity:
+    if stock_item.available_quantity < already + quantity:
         flash(f'Ve velikosti {size} už není požadovaný počet kusů skladem.', 'warning')
         return redirect(url_for('shop.store_stock'))
     if key in cart:
         cart[key]['quantity'] = already + quantity
     else:
-        cart[key] = {'product_id': product.id, 'size': size, 'color': '', 'quantity': quantity}
+        cart[key] = {
+            'product_id': product.id,
+            'size': size,
+            'color': '',
+            'quantity': quantity,
+            'store_stock_item_id': stock_item.id,
+        }
     session['meta_add_to_cart'] = _meta_product_payload(product, quantity=quantity)
     session['cart'] = cart
     session.modified = True
@@ -1097,7 +1117,7 @@ def cart_detail():
         unit_price = float(stock_item.display_price if stock_item else product.price or 0)
         line_total = unit_price * item['quantity']
         subtotal += line_total
-        items.append({'key': key, 'product': product, 'size': item['size'], 'quantity': item['quantity'], 'unit_price': unit_price, 'line_total': line_total})
+        items.append({'key': key, 'product': product, 'size': item['size'], 'quantity': item['quantity'], 'unit_price': unit_price, 'line_total': line_total, 'store_stock_item_id': stock_item.id if stock_item else None})
     shipping = shipping_price_for_subtotal(subtotal)
     coupon_info = session.get('coupon', {})
     discount_amount = 0
@@ -1247,33 +1267,68 @@ def products():
 @shop_bp.route('/produkt/<slug>', methods=['GET', 'POST'])
 def product_detail(slug):
     product = Product.query.filter_by(slug=slug, active=True).first_or_404()
+    from_stock = request.args.get('from') == 'sklad' and bool(product.show_stock)
+    store_stock_items = []
+    if from_stock:
+        sync_product_store_stock(product, default_stock=1)
+        db.session.commit()
+        store_stock_items = StoreStockItem.query.filter_by(product_id=product.id, active=True).all()
+        store_stock_items.sort(key=lambda row: (row.available_quantity <= 0, _size_sort_key(row.size)))
+
     related = Product.query.filter(Product.category_id == product.category_id, Product.id != product.id, Product.active == True).limit(4).all()
     if request.method == 'POST':
-        size = request.form.get('size', '')
+        size = (request.form.get('size') or '').strip()
         color = request.form.get('color', '').strip()
-        quantity = max(1, int(request.form.get('quantity', 1)))
-        size_row = ProductSize.query.filter_by(product_id=product.id, size=size).first()
-        if not size_row or size_row.stock < quantity:
-            flash('Vybraná velikost není skladem v požadovaném množství.', 'warning')
-            return redirect(url_for('shop.product_detail', slug=slug))
-        key = f'{product.id}:{size}:{color}'
+        try:
+            quantity = max(1, min(20, int(request.form.get('quantity', 1) or 1)))
+        except (TypeError, ValueError):
+            quantity = 1
 
         cart = get_cart()
-
-        if key in cart:
-            cart[key]['quantity'] += quantity
+        if from_stock:
+            stock_item = StoreStockItem.query.filter_by(product_id=product.id, size=size, active=True).first()
+            key = f'storestock:{stock_item.id}' if stock_item else ''
+            already = int((cart.get(key) or {}).get('quantity', 0) or 0) if key else 0
+            if not stock_item or stock_item.available_quantity < already + quantity:
+                flash('Vybraná velikost není skladem v požadovaném množství.', 'warning')
+                return redirect(url_for('shop.product_detail', slug=slug, **{'from': 'sklad'}))
+            if key in cart:
+                cart[key]['quantity'] = already + quantity
+            else:
+                cart[key] = {
+                    'product_id': product.id,
+                    'size': size,
+                    'color': color,
+                    'quantity': quantity,
+                    'store_stock_item_id': stock_item.id,
+                }
         else:
-            cart[key] = {
-                'product_id': product.id,
-                'size': size,
-                'color': color,
-                'quantity': quantity
-            }
+            size_row = ProductSize.query.filter_by(product_id=product.id, size=size).first()
+            if not size_row or size_row.stock < quantity:
+                flash('Vybraná velikost není skladem v požadovaném množství.', 'warning')
+                return redirect(url_for('shop.product_detail', slug=slug))
+            key = f'{product.id}:{size}:{color}'
+            if key in cart:
+                cart[key]['quantity'] += quantity
+            else:
+                cart[key] = {
+                    'product_id': product.id,
+                    'size': size,
+                    'color': color,
+                    'quantity': quantity
+                }
+
         session['meta_add_to_cart'] = _meta_product_payload(product, quantity=quantity)
         session.modified = True
         flash('Produkt byl přidán do košíku.', 'success')
         return redirect(url_for('shop.cart'))
-    return render_template('shop/product_detail.html', product=product, related=related)
+    return render_template(
+        'shop/product_detail.html',
+        product=product,
+        related=related,
+        from_stock=from_stock,
+        store_stock_items=store_stock_items,
+    )
 
 
 @shop_bp.route('/cart')
@@ -1416,6 +1471,7 @@ def checkout():
         return redirect(url_for('shop.products'))
 
     coupon_info = session.get('coupon', {})
+    store_stock_order = any(item.get('store_stock_item_id') for item in items)
 
     if request.method == 'POST':
         affiliate_coupon, stored_coupon_code = _resolve_affiliate_for_order(coupon_info)
@@ -1431,7 +1487,7 @@ def checkout():
             street=request.form.get('street', '').strip(),
             city=request.form.get('city', '').strip(),
             postal_code=request.form.get('postal_code', '').strip(),
-            shipping_method=SHIPPING_METHOD_LABEL,
+            shipping_method=('Doprava zdarma' if store_stock_order else SHIPPING_METHOD_LABEL),
             payment_method='QR kód / bankovní převod',
             shipping_price=shipping,
             subtotal=subtotal,
@@ -1462,8 +1518,8 @@ def checkout():
                     flash(f'Produkt {product.name}, vel. {item["size"]}, už není v požadovaném množství skladem.', 'danger')
                     return redirect(url_for('shop.cart'))
                 stock_item.stock = max(0, int(stock_item.stock or 0) - int(item['quantity']))
-                if stock_item.stock <= 0:
-                    stock_item.active = False
+                # Keep the size active at zero stock so /sklad can show VYPRODÁNO.
+                stock_item.active = True
             else:
                 size_row = ProductSize.query.filter_by(product_id=product.id, size=item['size']).first()
                 if not size_row or size_row.stock < item['quantity']:
@@ -1503,7 +1559,8 @@ def checkout():
         meta_checkout=_meta_cart_payload(items, total),
         shipping_threshold=SHIPPING_FREE_THRESHOLD,
         shipping_label=shipping_label(shipping),
-        shipping_method_label=SHIPPING_METHOD_LABEL,
+        shipping_method_label=('Doprava zdarma' if store_stock_order else SHIPPING_METHOD_LABEL),
+        store_stock_order=store_stock_order,
     )
 
 
