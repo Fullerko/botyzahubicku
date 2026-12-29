@@ -97,6 +97,28 @@ class Product(db.Model):
     show_ordered = db.Column(db.Boolean, default=False, index=True)
     show_stock = db.Column(db.Boolean, default=False, index=True)
 
+    # Samostatná prezentace produktu na veřejné stránce /sklad. Prázdné hodnoty
+    # dědí původní katalogová pole; vyplněné hodnoty se mění pouze pro /sklad.
+    store_name = db.Column(db.String(150), default='')
+    store_brand = db.Column(db.String(80), default='')
+    store_gender = db.Column(db.String(20), default='')
+    store_category_id = db.Column(db.Integer, nullable=True)
+    store_short_description = db.Column(db.String(255), default='')
+    store_description = db.Column(db.Text, default='')
+    store_seo_title = db.Column(db.String(180), default='')
+    store_meta_description = db.Column(db.String(320), default='')
+    store_seo_keywords = db.Column(db.Text, default='')
+    store_image_alt = db.Column(db.String(255), default='')
+    store_price = db.Column(db.Float, nullable=True)
+    store_original_price = db.Column(db.Float, nullable=True)
+    store_image = db.Column(db.String(500), default='')
+    store_gallery = db.Column(db.Text, default='')
+    store_specifications = db.Column(db.Text, default='')
+    store_colors = db.Column(db.Text, default='')
+    store_sizes = db.Column(db.Text, default='')
+    store_active = db.Column(db.Boolean, default=True)
+    store_featured = db.Column(db.Boolean, default=False)
+
     category_id = db.Column(db.Integer, db.ForeignKey('category.id'), nullable=False)
 
     categories = db.relationship(

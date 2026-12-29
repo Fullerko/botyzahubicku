@@ -11,7 +11,7 @@ from . import db
 from .models import AffiliatePartner, BlogPost, Category, Coupon, EmailAttachment, EmailCampaign, EmailCampaignRecipient, EmailContact, Order, Product, ProductSize, ProductVariant, StoreReservation, StoreStockItem, PublicProductListing, PublicProductReservation, SiteSetting, User
 from .utils import admin_required, save_image, set_setting, setting, unique_slug, send_email
 from .supplier_import import import_supplier_sku_file
-from .store_stock_utils import sync_product_store_stock, product_store_stock_map
+from .store_stock_utils import sync_product_store_stock, product_store_stock_map, parse_store_sizes
 from .supplier_report_utils import generate_supplier_orders_pdf, get_pending_supplier_orders, send_supplier_orders_report
 from .emailing_service import contacts_query, enqueue_campaign, ensure_suppression, retry_failed_recipients, send_campaign_batch, send_test_campaign_email, sync_existing_contacts
 from .seo_generator import infer_product_rules
@@ -801,6 +801,73 @@ def product_edit(product_id):
         _sync_product_after_save(product)
         return redirect(url_for('admin.products'))
     return render_template('admin/product_form.html', categories=categories, product=product, store_stock_by_size=product_store_stock_map(product))
+
+
+@admin_bp.route('/products/<int:product_id>/store-edit', methods=['GET', 'POST'])
+@admin_required
+def product_store_edit(product_id):
+    """Edit only the independent product presentation and inventory for /sklad."""
+    product = Product.query.get_or_404(product_id)
+    if not product.show_stock:
+        flash('Nejdříve produkt povol na veřejné stránce /sklad.', 'warning')
+        return redirect(url_for('admin.product_edit', product_id=product.id))
+
+    categories = Category.query.order_by(Category.name.asc()).all()
+    if request.method == 'POST':
+        product.store_name = (request.form.get('name') or '').strip()
+        product.store_brand = (request.form.get('brand') or '').strip()
+        product.store_gender = ','.join(request.form.getlist('gender')) or 'unisex'
+        category_id = request.form.get('category_id', type=int)
+        product.store_category_id = category_id if category_id and Category.query.get(category_id) else None
+        product.store_short_description = (request.form.get('short_description') or '').strip()
+        product.store_description = (request.form.get('description') or '').strip()
+        product.store_seo_title = (request.form.get('seo_title') or '').strip()
+        product.store_meta_description = (request.form.get('meta_description') or '').strip()
+        product.store_seo_keywords = (request.form.get('seo_keywords') or '').strip()
+        product.store_image_alt = (request.form.get('image_alt') or '').strip()
+        product.store_specifications = (request.form.get('specifications') or '').strip()
+        product.store_colors = (request.form.get('colors') or '').strip()
+        product.store_price = _float_form('price', product.store_price if product.store_price is not None else product.price)
+        original_price_text = (request.form.get('original_price') or '').strip()
+        product.store_original_price = _float_form('original_price', 0) if original_price_text else 0
+        product.store_sizes = ','.join(parse_store_sizes(request.form.get('sizes', '')))
+        product.store_active = bool(request.form.get('store_active'))
+        product.store_featured = bool(request.form.get('featured'))
+
+        image_url = (request.form.get('image_url') or '').strip()
+        uploaded_image = save_image(request.files.get('image'))
+        if uploaded_image:
+            product.store_image = uploaded_image
+        elif image_url:
+            product.store_image = image_url
+
+        existing_gallery = [entry.strip() for entry in (product.store_gallery or product.gallery or '').split(',') if entry.strip()]
+        delete_gallery = set(request.form.getlist('delete_gallery_images'))
+        existing_gallery = [entry for entry in existing_gallery if entry not in delete_gallery]
+        manual_gallery = (request.form.get('gallery') or '').strip()
+        if manual_gallery:
+            existing_gallery = [entry.strip() for entry in manual_gallery.split(',') if entry.strip()]
+        new_gallery = []
+        for file in request.files.getlist('gallery_images')[:8]:
+            saved = save_image(file)
+            if saved:
+                new_gallery.append(saved)
+        product.store_gallery = ','.join(existing_gallery + new_gallery)
+
+        sync_product_store_stock(product, default_stock=1, form=request.form)
+        db.session.commit()
+        flash('Nastavení pro /sklad bylo uloženo. Klasický produkt zůstal beze změny.', 'success')
+        return redirect(url_for('admin.product_store_edit', product_id=product.id))
+
+    sync_product_store_stock(product, default_stock=1)
+    db.session.commit()
+    return render_template(
+        'admin/store_product_form.html',
+        product=product,
+        categories=categories,
+        store_stock_by_size=product_store_stock_map(product),
+        store_sizes_value=product.store_sizes or ','.join(row.size for row in product.sizes),
+    )
 
 
 

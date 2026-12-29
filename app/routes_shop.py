@@ -13,7 +13,7 @@ from flask_login import current_user, login_required, login_user
 from . import db
 from .models import AffiliatePartner, BlogPost, Category, Coupon, Order, OrderItem, Product, ProductSize, StoreReservation, StoreStockItem, PublicProductListing, PublicProductReservation, AffiliatePayoutRequest, User
 from .utils import get_cart, setting
-from .store_stock_utils import sync_product_store_stock
+from .store_stock_utils import sync_product_store_stock, store_product_view
 from datetime import datetime, timedelta
 from werkzeug.security import generate_password_hash
 from .utils import send_email
@@ -709,48 +709,83 @@ def _public_product_collection(listing_type):
     category_slug = (request.args.get('category') or '').strip()
     gender = (request.args.get('gender') or '').strip()
 
-    product_query = Product.query.filter(Product.active.is_(True))
     if is_stock:
-        listed_for_stock = Product.query.filter(Product.active.is_(True), Product.show_stock.is_(True)).all()
+        product_query = Product.query.filter(
+            Product.show_stock.is_(True),
+            Product.store_active.is_(True),
+        )
+        listed_for_stock = product_query.all()
         for listed_product in listed_for_stock:
             sync_product_store_stock(listed_product, default_stock=1)
         if listed_for_stock:
             db.session.commit()
-        product_query = product_query.filter(Product.show_stock.is_(True))
     else:
-        product_query = product_query.filter(Product.show_ordered.is_(True))
-
-    if search:
-        product_query = product_query.filter(
-            db.or_(
-                Product.name.ilike(f'%{search}%'),
-                Product.brand.ilike(f'%{search}%'),
-                Product.short_description.ilike(f'%{search}%'),
-                Product.description.ilike(f'%{search}%'),
-                Product.seo_keywords.ilike(f'%{search}%'),
-            )
+        product_query = Product.query.filter(
+            Product.active.is_(True),
+            Product.show_ordered.is_(True),
         )
 
+    if search:
+        search_terms = [
+            Product.name.ilike(f'%{search}%'),
+            Product.brand.ilike(f'%{search}%'),
+            Product.short_description.ilike(f'%{search}%'),
+            Product.description.ilike(f'%{search}%'),
+            Product.seo_keywords.ilike(f'%{search}%'),
+        ]
+        if is_stock:
+            search_terms.extend([
+                Product.store_name.ilike(f'%{search}%'),
+                Product.store_brand.ilike(f'%{search}%'),
+                Product.store_short_description.ilike(f'%{search}%'),
+                Product.store_description.ilike(f'%{search}%'),
+                Product.store_seo_keywords.ilike(f'%{search}%'),
+            ])
+        product_query = product_query.filter(db.or_(*search_terms))
+
     if brand and not _blocked_brand(brand):
-        product_query = product_query.filter(db.func.lower(db.func.trim(Product.brand)) == brand.casefold())
+        if is_stock:
+            effective_brand = db.func.coalesce(db.func.nullif(Product.store_brand, ''), Product.brand)
+            product_query = product_query.filter(db.func.lower(db.func.trim(effective_brand)) == brand.casefold())
+        else:
+            product_query = product_query.filter(db.func.lower(db.func.trim(Product.brand)) == brand.casefold())
 
     if category_slug:
         category = Category.query.filter_by(slug=category_slug).first()
         if category:
-            product_query = product_query.filter(db.or_(Product.category_id == category.id, Product.categories.any(Category.id == category.id)))
+            if is_stock:
+                product_query = product_query.filter(db.or_(
+                    Product.store_category_id == category.id,
+                    db.and_(Product.store_category_id.is_(None), db.or_(Product.category_id == category.id, Product.categories.any(Category.id == category.id)))
+                ))
+            else:
+                product_query = product_query.filter(db.or_(Product.category_id == category.id, Product.categories.any(Category.id == category.id)))
     if gender:
-        product_query = product_query.filter(Product.gender.like(f'%{gender}%'))
+        if is_stock:
+            effective_gender = db.func.coalesce(db.func.nullif(Product.store_gender, ''), Product.gender)
+            product_query = product_query.filter(effective_gender.like(f'%{gender}%'))
+        else:
+            product_query = product_query.filter(Product.gender.like(f'%{gender}%'))
     if size:
-        product_query = product_query.join(ProductSize).filter(ProductSize.size == size)
+        if is_stock:
+            product_query = product_query.filter(Product.store_stock_items.any(db.and_(StoreStockItem.active.is_(True), StoreStockItem.size == size)))
+        else:
+            product_query = product_query.join(ProductSize).filter(ProductSize.size == size)
 
     if sort == 'price_asc':
-        product_query = product_query.order_by(Product.price.asc())
+        effective_price = db.func.coalesce(Product.store_price, Product.price) if is_stock else Product.price
+        product_query = product_query.order_by(effective_price.asc())
     elif sort == 'price_desc':
-        product_query = product_query.order_by(Product.price.desc())
+        effective_price = db.func.coalesce(Product.store_price, Product.price) if is_stock else Product.price
+        product_query = product_query.order_by(effective_price.desc())
+    elif is_stock:
+        product_query = product_query.order_by(Product.store_featured.desc(), Product.created_at.desc())
     else:
         product_query = product_query.order_by(Product.created_at.desc())
 
     products = product_query.all()
+    if is_stock:
+        products = [store_product_view(product) for product in products]
 
     manual_query = PublicProductListing.query.filter_by(active=True, listing_type=listing_type)
     if search:
@@ -786,15 +821,22 @@ def _public_product_collection(listing_type):
 
     brand_values = set()
     size_values = set()
-    base_products = Product.query.filter(Product.active.is_(True))
-    base_products = base_products.filter(Product.show_stock.is_(True) if is_stock else Product.show_ordered.is_(True)).all()
+    if is_stock:
+        base_products = Product.query.filter(Product.show_stock.is_(True), Product.store_active.is_(True)).all()
+    else:
+        base_products = Product.query.filter(Product.active.is_(True), Product.show_ordered.is_(True)).all()
     for product in base_products:
-        clean_brand = _clean_brand(product.brand)
+        clean_brand = _clean_brand((product.store_brand or product.brand) if is_stock else product.brand)
         if clean_brand and not _blocked_brand(clean_brand):
             brand_values.add(clean_brand)
-        for row in getattr(product, 'sizes', []) or []:
-            if row.size:
-                size_values.add(str(row.size))
+        if is_stock:
+            for row in StoreStockItem.query.filter_by(product_id=product.id, active=True).all():
+                if row.size:
+                    size_values.add(str(row.size))
+        else:
+            for row in getattr(product, 'sizes', []) or []:
+                if row.size:
+                    size_values.add(str(row.size))
 
     for item in PublicProductListing.query.filter_by(active=True, listing_type=listing_type).all():
         clean_brand = _clean_brand(item.brand)
@@ -872,7 +914,7 @@ def store_stock():
 
 @shop_bp.route('/sklad/koupit-produkt/<int:product_id>', methods=['POST'])
 def store_stock_product_add_to_cart(product_id):
-    product = Product.query.filter_by(id=product_id, active=True, show_stock=True).first_or_404()
+    product = Product.query.filter_by(id=product_id, show_stock=True, store_active=True).first_or_404()
     size = (request.form.get('size') or '').strip()
     try:
         quantity = max(1, min(20, int(request.form.get('quantity', 1) or 1)))
@@ -898,10 +940,10 @@ def store_stock_product_add_to_cart(product_id):
             'quantity': quantity,
             'store_stock_item_id': stock_item.id,
         }
-    session['meta_add_to_cart'] = _meta_product_payload(product, quantity=quantity)
+    session['meta_add_to_cart'] = _meta_product_payload(store_product_view(product), quantity=quantity)
     session['cart'] = cart
     session.modified = True
-    flash(f'{product.name}, vel. {size}, bylo přidáno do košíku.', 'success')
+    flash(f'{stock_item.name}, vel. {size}, bylo přidáno do košíku.', 'success')
     return redirect(url_for('shop.cart'))
 
 
@@ -1117,7 +1159,8 @@ def cart_detail():
         unit_price = float(stock_item.display_price if stock_item else product.price or 0)
         line_total = unit_price * item['quantity']
         subtotal += line_total
-        items.append({'key': key, 'product': product, 'size': item['size'], 'quantity': item['quantity'], 'unit_price': unit_price, 'line_total': line_total, 'store_stock_item_id': stock_item.id if stock_item else None})
+        display_product = store_product_view(product) if stock_item else product
+        items.append({'key': key, 'product': display_product, 'size': item['size'], 'quantity': item['quantity'], 'unit_price': unit_price, 'line_total': line_total, 'store_stock_item_id': stock_item.id if stock_item else None})
     shipping = shipping_price_for_subtotal(subtotal)
     coupon_info = session.get('coupon', {})
     discount_amount = 0
@@ -1266,8 +1309,12 @@ def products():
 
 @shop_bp.route('/produkt/<slug>', methods=['GET', 'POST'])
 def product_detail(slug):
-    product = Product.query.filter_by(slug=slug, active=True).first_or_404()
-    from_stock = request.args.get('from') == 'sklad' and bool(product.show_stock)
+    requested_from_stock = request.args.get('from') == 'sklad'
+    if requested_from_stock:
+        product = Product.query.filter_by(slug=slug, show_stock=True, store_active=True).first_or_404()
+    else:
+        product = Product.query.filter_by(slug=slug, active=True).first_or_404()
+    from_stock = requested_from_stock and bool(product.show_stock and product.store_active)
     store_stock_items = []
     if from_stock:
         sync_product_store_stock(product, default_stock=1)
@@ -1318,14 +1365,14 @@ def product_detail(slug):
                     'quantity': quantity
                 }
 
-        session['meta_add_to_cart'] = _meta_product_payload(product, quantity=quantity)
+        session['meta_add_to_cart'] = _meta_product_payload(store_product_view(product) if from_stock else product, quantity=quantity)
         session.modified = True
         flash('Produkt byl přidán do košíku.', 'success')
         return redirect(url_for('shop.cart'))
     return render_template(
         'shop/product_detail.html',
-        product=product,
-        related=related,
+        product=store_product_view(product) if from_stock else product,
+        related=[store_product_view(row) for row in related] if from_stock else related,
         from_stock=from_stock,
         store_stock_items=store_stock_items,
     )
@@ -1531,7 +1578,7 @@ def checkout():
             db.session.add(OrderItem(
                 order_id=order.id,
                 product_id=product.id,
-                product_name=product.name,
+                product_name=(stock_item.name if stock_item_id and stock_item else product.name),
                 size=item['size'],
                 quantity=item['quantity'],
                 unit_price=(stock_item.display_price if stock_item_id else product.price),
