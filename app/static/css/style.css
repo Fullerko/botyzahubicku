@@ -497,3 +497,58 @@ body { background: var(--bg); color: var(--dark); font-family: Inter, system-ui,
   }
 }
 
+
+
+/* Rozbalovaci filtr panel pro katalog, objednavku i sklad */
+.filter-disclosure {
+  padding: 0;
+  overflow: hidden;
+}
+.filter-disclosure-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.15rem 1.35rem;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color .18s ease;
+}
+.filter-disclosure-summary::-webkit-details-marker { display: none; }
+.filter-disclosure-summary:hover { background: #fffaf0; }
+.filter-disclosure-summary:focus-visible { outline: 3px solid rgba(245, 158, 11, .38); outline-offset: -3px; }
+.filter-disclosure-copy { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.filter-disclosure-title { color: var(--dark, #111827); font-size: 1.08rem; font-weight: 800; line-height: 1.25; }
+.filter-disclosure-hint { color: var(--muted, #6b7280); font-size: .82rem; }
+.filter-disclosure-icon {
+  width: 2.15rem;
+  height: 2.15rem;
+  flex: 0 0 2.15rem;
+  display: grid;
+  place-items: center;
+  border: 1px solid #f1d49a;
+  border-radius: 50%;
+  background: #fff8e7;
+  transition: transform .2s ease, background-color .2s ease;
+}
+.filter-disclosure-icon::before {
+  content: '';
+  width: .55rem;
+  height: .55rem;
+  border-right: 2px solid #9a5b00;
+  border-bottom: 2px solid #9a5b00;
+  transform: translateY(-.12rem) rotate(45deg);
+  transition: transform .2s ease;
+}
+.filter-disclosure[open] .filter-disclosure-summary { border-bottom: 1px solid var(--line, #e5e7eb); }
+.filter-disclosure[open] .filter-disclosure-icon { background: #fff0c7; }
+.filter-disclosure[open] .filter-disclosure-icon::before { transform: translateY(.12rem) rotate(225deg); }
+.filter-disclosure-body { padding: 1.2rem 1.35rem 1.35rem; animation: filter-disclosure-in .18s ease both; }
+.filter-disclosure-body .form-control,
+.filter-disclosure-body .form-select { min-height: 44px; border-radius: 13px; }
+.filter-disclosure-body .btn { min-height: 44px; }
+@keyframes filter-disclosure-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .filter-disclosure-summary, .filter-disclosure-icon, .filter-disclosure-icon::before, .filter-disclosure-body { transition: none; animation: none; }
+}

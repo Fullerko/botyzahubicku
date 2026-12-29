@@ -28,31 +28,40 @@
 
   <div class="row g-4">
     <div class="col-lg-3">
-      <div class="filter-card sticky-filters">
-        <h4>Filtry</h4>
-        <form method="get" action="{{ url_for(endpoint) }}" class="vstack gap-3 mt-3">
-          <input class="form-control" type="text" name="q" placeholder="Hledat" value="{{ search }}">
-          {% if listing_type == 'stock' %}
-          <select class="form-select" name="category"><option value="">Všechny kategorie</option>{% for cat in categories %}<option value="{{ cat.slug }}" {% if selected_category == cat.slug %}selected{% endif %}>{{ cat.name.replace(' boty', '').replace(' Boty', '') }}</option>{% endfor %}</select>
-          <select class="form-select" name="gender"><option value="">Pohlaví</option><option value="unisex" {% if selected_gender == 'unisex' %}selected{% endif %}>Unisex</option><option value="panske" {% if selected_gender == 'panske' %}selected{% endif %}>Pánské</option><option value="damske" {% if selected_gender == 'damske' %}selected{% endif %}>Dámské</option></select>
-          {% endif %}
-          <select class="form-select" name="brand">
-            <option value="">Všechny značky</option>
-            {% for brand in brands %}<option value="{{ brand }}" {% if selected_brand == brand %}selected{% endif %}>{{ brand }}</option>{% endfor %}
-          </select>
-          <select class="form-select" name="size">
-            <option value="">Všechny velikosti</option>
-            {% for size in sizes %}<option value="{{ size }}" {% if selected_size == size %}selected{% endif %}>{{ size }}</option>{% endfor %}
-          </select>
-          <select class="form-select" name="sort">
-            <option value="newest" {% if selected_sort == 'newest' %}selected{% endif %}>Nejnovější</option>
-            <option value="price_asc" {% if selected_sort == 'price_asc' %}selected{% endif %}>Cena od nejnižší</option>
-            <option value="price_desc" {% if selected_sort == 'price_desc' %}selected{% endif %}>Cena od nejvyšší</option>
-          </select>
-          <button class="btn btn-dark rounded-pill">Použít filtry</button>
-          {% if search or selected_brand or selected_size or selected_category or selected_gender %}<a class="btn btn-outline-secondary rounded-pill" href="{{ url_for(endpoint) }}">Reset</a>{% endif %}
-        </form>
-      </div>
+      {% set filters_active = search or selected_brand or selected_size or selected_category or selected_gender or selected_sort != 'newest' %}
+      <details class="filter-card filter-disclosure sticky-filters" {% if filters_active %}open{% endif %}>
+        <summary class="filter-disclosure-summary">
+          <span class="filter-disclosure-copy">
+            <span class="filter-disclosure-title">Filtry</span>
+            <span class="filter-disclosure-hint">Zobrazit možnosti filtrování</span>
+          </span>
+          <span class="filter-disclosure-icon" aria-hidden="true"></span>
+        </summary>
+        <div class="filter-disclosure-body">
+          <form method="get" action="{{ url_for(endpoint) }}" class="vstack gap-3">
+            <input class="form-control" type="text" name="q" placeholder="Hledat produkty" value="{{ search }}">
+            {% if listing_type == 'stock' %}
+            <select class="form-select" name="category"><option value="">Všechny kategorie</option>{% for cat in categories %}<option value="{{ cat.slug }}" {% if selected_category == cat.slug %}selected{% endif %}>{{ cat.name.replace(' boty', '').replace(' Boty', '') }}</option>{% endfor %}</select>
+            <select class="form-select" name="gender"><option value="">Pohlaví</option><option value="unisex" {% if selected_gender == 'unisex' %}selected{% endif %}>Unisex</option><option value="panske" {% if selected_gender == 'panske' %}selected{% endif %}>Pánské</option><option value="damske" {% if selected_gender == 'damske' %}selected{% endif %}>Dámské</option></select>
+            {% endif %}
+            <select class="form-select" name="brand">
+              <option value="">Všechny značky</option>
+              {% for brand in brands %}<option value="{{ brand }}" {% if selected_brand == brand %}selected{% endif %}>{{ brand }}</option>{% endfor %}
+            </select>
+            <select class="form-select" name="size">
+              <option value="">Všechny velikosti</option>
+              {% for size in sizes %}<option value="{{ size }}" {% if selected_size == size %}selected{% endif %}>{{ size }}</option>{% endfor %}
+            </select>
+            <select class="form-select" name="sort">
+              <option value="newest" {% if selected_sort == 'newest' %}selected{% endif %}>Nejnovější</option>
+              <option value="price_asc" {% if selected_sort == 'price_asc' %}selected{% endif %}>Cena od nejnižší</option>
+              <option value="price_desc" {% if selected_sort == 'price_desc' %}selected{% endif %}>Cena od nejvyšší</option>
+            </select>
+            <button class="btn btn-dark rounded-pill w-100">Použít filtry</button>
+            {% if filters_active %}<a class="btn btn-outline-secondary rounded-pill w-100" href="{{ url_for(endpoint) }}">Vymazat filtry</a>{% endif %}
+          </form>
+        </div>
+      </details>
     </div>
 
     <div class="col-lg-9">
