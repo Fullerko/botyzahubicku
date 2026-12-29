@@ -858,7 +858,7 @@ def _public_product_collection(listing_type):
     categories = _visible_shop_categories()
     title = 'Sklad' if is_stock else 'Objednáno'
     subtitle = (
-        'Vyberte si velikost a objednejte boty, které máme aktuálně skladem.'
+        'Prohlédněte si produkty, které máme aktuálně skladem. Velikost a dostupný počet kusů vyberete v detailu produktu.'
         if is_stock
         else 'Produkty, které jsou objednané a brzy dorazí do skladu, zarezervujte si je ještě dnes'
     )
@@ -1307,9 +1307,12 @@ def products():
     )
 
 
+@shop_bp.route('/sklad/<slug>', methods=['GET', 'POST'], endpoint='store_product_detail')
 @shop_bp.route('/produkt/<slug>', methods=['GET', 'POST'])
 def product_detail(slug):
-    requested_from_stock = request.args.get('from') == 'sklad'
+    # The /sklad detail is a distinct public URL but reuses the shared detail
+    # template and cart flow with the independent StoreStockItem inventory.
+    requested_from_stock = request.path.startswith('/sklad/') or request.args.get('from') == 'sklad'
     if requested_from_stock:
         product = Product.query.filter_by(slug=slug, show_stock=True, store_active=True).first_or_404()
     else:
@@ -1338,7 +1341,7 @@ def product_detail(slug):
             already = int((cart.get(key) or {}).get('quantity', 0) or 0) if key else 0
             if not stock_item or stock_item.available_quantity < already + quantity:
                 flash('Vybraná velikost není skladem v požadovaném množství.', 'warning')
-                return redirect(url_for('shop.product_detail', slug=slug, **{'from': 'sklad'}))
+                return redirect(url_for('shop.store_product_detail', slug=slug))
             if key in cart:
                 cart[key]['quantity'] = already + quantity
             else:

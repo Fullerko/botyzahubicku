@@ -132,21 +132,14 @@
         {% for product in products %}
           <div class="col-md-6 col-xl-3">
             <div class="product-card h-100 d-flex flex-column">
-              <a href="{{ url_for('shop.product_detail', slug=product.slug, **({'from': 'sklad'} if listing_type == 'stock' else {})) }}" class="text-decoration-none text-dark">
+              <a href="{{ url_for('shop.store_product_detail', slug=product.slug) }}" class="text-decoration-none text-dark">
                 <div class="product-image-wrap">{% if product.discount_percent %}<span class="discount-badge">-{{ product.discount_percent }} %</span>{% endif %}<img class="product-image" src="{{ image_url(product.image) }}" alt="{{ product.image_alt or product.name }}" loading="lazy"></div>
               </a>
               <div class="p-3 d-flex flex-column flex-grow-1">
-                <div class="text-secondary small mb-1">{{ product.brand }}</div><h2 class="h5 product-title"><a href="{{ url_for('shop.product_detail', slug=product.slug, **({'from': 'sklad'} if listing_type == 'stock' else {})) }}" class="text-decoration-none text-dark">{{ product.name }}</a></h2>
+                <div class="text-secondary small mb-1">{{ product.brand }}</div><h2 class="h5 product-title"><a href="{{ url_for('shop.store_product_detail', slug=product.slug) }}" class="text-decoration-none text-dark">{{ product.name }}</a></h2>
                 {% if product.short_description %}<p class="text-secondary small">{{ product.short_description }}</p>{% endif %}
                 <div class="mt-auto"><div class="mb-3"><strong class="fs-5">{{ '{:,.0f}'.format(product.price).replace(',', ' ') }} Kč</strong>{% if product.original_price %}<div class="old-price">{{ '{:,.0f}'.format(product.original_price).replace(',', ' ') }} Kč</div>{% endif %}</div>
-                  <form method="post" action="{{ url_for('shop.store_stock_product_add_to_cart', product_id=product.id) }}">
-                    <label class="form-label fw-semibold">Vyberte velikost</label>
-                    {% set stock_sizes = product_stock_items.get(product.id|string, []) %}
-                    <select class="form-select mb-3 stock-size-select" name="size" required>
-                      {% for stock_item in stock_sizes %}<option value="{{ stock_item.size }}" data-max="{{ stock_item.available_quantity }}" {% if stock_item.available_quantity <= 0 %}disabled{% endif %}>{{ stock_item.size }} – {% if stock_item.available_quantity <= 0 %}VYPRODÁNO{% else %}{{ stock_item.available_quantity }} ks{% endif %}</option>{% endfor %}
-                    </select>
-                    <div class="d-flex gap-2"><input class="form-control stock-quantity" type="number" name="quantity" min="1" max="{{ stock_sizes[0].available_quantity if stock_sizes else 1 }}" value="1" style="max-width:90px"><button class="btn btn-dark rounded-pill flex-fill" {% if not stock_sizes or (stock_sizes|selectattr('available_quantity', 'gt', 0)|list|length == 0) %}disabled{% endif %}>Koupit</button></div>
-                  </form>
+                  <a class="btn btn-dark rounded-pill w-100" href="{{ url_for('shop.store_product_detail', slug=product.slug) }}">Detail</a>
                 </div>
               </div>
             </div>
@@ -154,24 +147,18 @@
         {% endfor %}
         {% for group in store_groups %}
           {% set product = group.product %}
-          <div class="col-md-6 col-xl-4">
+          <div class="col-md-6 col-xl-3">
             <div class="product-card h-100 d-flex flex-column">
-              <a href="{{ url_for('shop.product_detail', slug=product.slug) }}" class="text-decoration-none text-dark">
+              <a href="{{ url_for('shop.store_product_detail', slug=product.slug) }}" class="text-decoration-none text-dark">
                 <div class="product-image-wrap"><img class="product-image" src="{{ image_url(product.image) }}" alt="{{ product.image_alt or product.name }}" loading="lazy"></div>
               </a>
               <div class="p-3 d-flex flex-column flex-grow-1">
                 <div class="text-secondary small mb-1">{{ product.brand or 'BotyZaHubičku' }}</div>
-                <h2 class="h5 product-title">{{ product.name }}</h2>
+                <h2 class="h5 product-title"><a href="{{ url_for('shop.store_product_detail', slug=product.slug) }}" class="text-decoration-none text-dark">{{ product.name }}</a></h2>
                 {% if product.short_description %}<p class="text-secondary small">{{ product.short_description }}</p>{% endif %}
                 <div class="mt-auto">
                   <div class="mb-3"><strong class="fs-5">{{ '{:,.0f}'.format(group['items'][0].display_price or product.price or 0).replace(',', ' ') }} Kč</strong></div>
-                  <form method="post" action="{{ url_for('shop.store_stock_add_to_cart', item_id=group['items'][0].id) }}" class="stock-buy-form" data-action-template="{{ url_for('shop.store_stock_add_to_cart', item_id=0) }}">
-                    <label class="form-label fw-semibold">Vyberte velikost</label>
-                    <select class="form-select mb-3 stock-size-select" name="stock_item_id" required>
-                      {% for stock_item in group['items'] %}<option value="{{ stock_item.id }}" data-action="{{ url_for('shop.store_stock_add_to_cart', item_id=stock_item.id) }}" data-max="{{ stock_item.available_quantity }}">Velikost {{ stock_item.size }} · skladem {{ stock_item.available_quantity }} ks</option>{% endfor %}
-                    </select>
-                    <div class="d-flex gap-2"><input class="form-control stock-quantity" type="number" name="quantity" min="1" max="{{ group['items'][0].available_quantity }}" value="1" style="max-width:90px"><button class="btn btn-dark rounded-pill flex-fill">Koupit</button></div>
-                  </form>
+                  <a class="btn btn-dark rounded-pill w-100" href="{{ url_for('shop.store_product_detail', slug=product.slug) }}">Detail</a>
                 </div>
               </div>
             </div>
